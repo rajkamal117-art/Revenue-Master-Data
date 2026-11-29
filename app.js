@@ -303,6 +303,26 @@ function bindOpeners(root, after){
 /* =====================================================================
    MODULE (table) VIEW
    ===================================================================== */
+function moduleFilterValues(colIndex){
+  const m=S.data[S.ui.key];
+  if(!m) return [];
+  const rows=m.rows.filter(r=>{
+    for(const [i,v] of Object.entries(S.ui.filters)){
+      if(Number(i)!==colIndex && v && r.d[Number(i)]!==v) return false;
+    }
+    return true;
+  });
+  return [...new Set(rows.map(r=>r.d[colIndex]).filter(Boolean))].sort((a,b)=>String(a).localeCompare(String(b)));
+}
+function renderModuleFilterControls(){
+  const m=S.data[S.ui.key];
+  if(!m) return '';
+  return m.filterCols.map(i=>{
+    const c=m.columns[i], opts=moduleFilterValues(i), selected=S.ui.filters[i]||'';
+    return `<select class="select" data-filter="${i}"><option value="">${esc(c.name)}: All</option>${opts.map(o=>`<option value="${esc(o)}"${selected===o?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+  }).join('');
+}
+
 async function showModule(key, q, openRow){
   const meta=S.boot.modules.find(m=>m.key===key);
   $('#pageTitle').textContent=meta?meta.title:key;
@@ -320,8 +340,7 @@ async function showModule(key, q, openRow){
     </div>
     <div class="toolbar fade-in">
       <label class="search-pill">${ico('search','xs')}<input id="modSearch" placeholder="Search ${esc(m.title.toLowerCase())}…" value="${esc(S.ui.q)}"></label>
-      ${m.filterCols.map(i=>{ const c=m.columns[i]; const opts=[...new Set(m.rows.map(r=>r.d[i]).filter(Boolean))].sort();
-        return `<select class="select" data-filter="${i}"><option value="">${esc(c.name)}: All</option>${opts.map(o=>`<option>${esc(o)}</option>`).join('')}</select>`; }).join('')}
+      <div id="moduleFilters" class="module-filters">${renderModuleFilterControls()}</div>
       <span style="flex:1"></span>
       <div style="position:relative"><button class="btn btn-ghost" id="colBtn">${ico('sliders','xs')} Columns</button></div>
       <button class="btn btn-ghost" id="csvBtn">${ico('doc','xs')} Export</button>
@@ -329,7 +348,19 @@ async function showModule(key, q, openRow){
     <div class="clay table-card fade-in"><div class="table-scroll" id="tableScroll"></div><div class="pager" id="pager"></div></div>`;
 
   $('#modSearch').oninput=e=>{ S.ui.q=e.target.value; S.ui.page=0; renderTable(); };
-  document.querySelectorAll('[data-filter]').forEach(s=> s.onchange=()=>{ S.ui.filters[s.dataset.filter]=s.value; S.ui.page=0; renderTable(); });
+  const filterHost=$('#moduleFilters');
+  if(filterHost) filterHost.onchange=e=>{
+    const s=e.target.closest('[data-filter]'); if(!s) return;
+    S.ui.filters[s.dataset.filter]=s.value;
+    S.ui.page=0;
+    // Drop selections that are no longer valid after an upstream filter changes.
+    m.filterCols.forEach(i=>{
+      const available=moduleFilterValues(i);
+      if(S.ui.filters[i] && !available.includes(S.ui.filters[i])) delete S.ui.filters[i];
+    });
+    filterHost.innerHTML=renderModuleFilterControls();
+    renderTable();
+  };
   if($('#addBtn')) $('#addBtn').onclick=()=>openRecord(key,null);
   $('#refreshBtn').onclick=async()=>{ delete S.data[key]; await showModule(key, S.ui.q); toast('Refreshed from sheet'); };
   $('#colBtn').onclick=e=>{ e.stopPropagation(); colPicker(); };
@@ -627,12 +658,27 @@ function renderRevenueView(){
   if(m==='overview') panel=`
     <div class="clay card fade-in span-12">
       <div class="card-h">${ico('dashboard','md')}<div class="grow"><h3>Management overview</h3><div class="sub">Operational snapshot · ${esc(period)}</div></div></div>
-      <div class="kpis">
-        ${kpi('Clients','folder',tiles.length,'in the employee data',false)}
-        ${kpi('Resources', 'user',k.heads,'in selected scope',false)}
-        ${kpi('Business units','dashboard',d.byBU.length,'represented in selected scope',false)}
-        ${kpi('Locations','cloud',d.byLoc.length,'represented in selected scope',false)}
-      </div>
+      ${selectedClients.length===1?`
+        <div class="rv-client-actions">
+          <button type="button" class="clay rv-action-card" data-mb="resources">
+            <span class="rv-action-label">${ico('user','sm')} Active resources</span>
+            <strong>${k.heads}</strong><span class="rv-action-hint">View resource list</span>
+          </button>
+          <button type="button" class="clay rv-action-card" data-mb="revenue">
+            <span class="rv-action-label">${ico('chart','sm')} Revenue</span>
+            <strong>${compact(k.revenue)}</strong><span class="rv-action-hint">View revenue details</span>
+          </button>
+          <button type="button" class="clay rv-action-card" data-mb="margin">
+            <span class="rv-action-label">${ico('check','sm')} Margin</span>
+            <strong>${compact(k.margin)}</strong><span class="rv-action-hint">View margin details</span>
+          </button>
+        </div>`:`
+        <div class="kpis">
+          ${kpi('Clients','folder',tiles.length,'in the employee data',false)}
+          ${kpi('Resources', 'user',k.heads,'in selected scope',false)}
+          ${kpi('Business units','dashboard',d.byBU.length,'represented in selected scope',false)}
+          ${kpi('Locations','cloud',d.byLoc.length,'represented in selected scope',false)}
+        </div>`}
       ${d.byBU.length?card(6,'dashboard','Headcount by BU','Operational headcount',donut(d.byBU)):''}
       ${card(6,'send','Recent joiners',`${esc(period)} · latest client start dates`,(d.recent||[]).length?`<div class="list">${d.recent.map(r=>`<div class="li" data-open="employees:${r.row}"><span class="ini" style="background:${hashColor(r.name)}">${esc(initials(r.name))}</span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.client)} · ${esc(r.skill)}</div></div><span class="chip t-blue">${esc(r.date)}</span></div>`).join('')}</div>`:emptyState('No recent joiners for this selection','user'))}
     </div>`;
