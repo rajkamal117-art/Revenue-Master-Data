@@ -335,8 +335,37 @@ async function toggleAlerts(){
 function bindOpeners(root, after){
   root.querySelectorAll('[data-open]').forEach(el=> el.onclick=()=>{
     const [key,row]=el.dataset.open.split(':'); if(after) after();
-    go({name:'module', key, openRow:Number(row)});
+    if(/employee|resource/i.test(key)) openResourceProfile(key,Number(row));
+    else go({name:'module', key, openRow:Number(row)});
   });
+}
+
+// One read-only resource profile is shared by every resource link in the app.
+async function openResourceProfile(key,rowNum){
+  const moduleKey = key || (S.boot.modules.find(x=>/employee|resource/i.test(x.key+' '+x.title))||{}).key || 'employees';
+  try{
+    if(!S.data[moduleKey]) S.data[moduleKey]=prep(await api('getModuleData',moduleKey));
+    const m=S.data[moduleKey];
+    const rec=m && m.rows.find(r=>Number(r.r)===Number(rowNum));
+    if(!rec){ toast('Resource record not found. Refresh the resource data and try again.','pink'); return; }
+    const title=rec.d[m.titleCol]||'Resource Profile';
+    const sections=[
+      {name:'Employment & Client Details', match:/employee name|status|client|resource loc|bu|doj|lwd|location|skill|experience|recruiter|client manager/i},
+      {name:'Compensation & Financial Details', match:/ctc|billing|rate|conversion|hours|revenue|cost|margin|l&h|tds|laptop/i},
+      {name:'Additional Tracker Details', match:/.*/}
+    ];
+    const used=new Set();
+    const groups=sections.map((sec,idx)=>{
+      const fields=m.columns.filter(c=>{ if(used.has(c.i)) return false; const yes=sec.match.test(c.name); if(yes) used.add(c.i); return yes; });
+      if(idx===2) fields.push(...m.columns.filter(c=>!used.has(c.i)));
+      if(!fields.length) return '';
+      return `<section class="profile-section"><h4>${sec.name}</h4><div class="fields">${fields.map(c=>{ const val=rec.d[c.i]; return `<div class="field${c.type==='longtext'?' wide':''}"><label>${esc(c.name)} ${rec.fx.includes(c.i)?'<span class="lk">ƒ formula</span>':''}</label><div class="profile-value">${esc(val==null||val===''?'—':val)}</div></div>`; }).join('')}</div></section>`;
+    }).join('');
+    $('#drawer').innerHTML=`<div class="dr-head"><span class="ini" style="width:52px;height:52px;border-radius:18px;font-size:16px;background:${hashColor(title)}">${esc(initials(title))}</span><div style="min-width:0"><h3>${esc(title)}</h3><p>${esc(rec.d[m.subCol]||'Complete resource details')} · Row ${rec.r}</p></div><button class="close-x" id="drClose" aria-label="Close">×</button></div>${m.statusCol>-1&&rec.d[m.statusCol]?`<div style="padding:0 22px 10px"><span class="chip t-${toneFor(rec.d[m.statusCol])}">${esc(rec.d[m.statusCol])}</span></div>`:''}<div class="dr-body resource-profile">${groups}</div><div class="dr-foot"><span class="grow"></span><button class="btn btn-ghost" id="drCancel">Close</button>${canEdit()?'<button class="btn btn-primary" id="profileEdit">Edit Resource</button>':''}</div>`;
+    $('#scrim').hidden=false; requestAnimationFrame(()=>$('#drawer').classList.add('open'));
+    $('#drClose').onclick=$('#drCancel').onclick=closeDrawer;
+    if($('#profileEdit')) $('#profileEdit').onclick=()=>{ closeDrawer(); openRecord(moduleKey,rec.r); };
+  }catch(e){ console.error(e); toast('Unable to load resource profile','pink'); }
 }
 
 /* =====================================================================
@@ -419,7 +448,7 @@ function renderTable(){
   document.querySelectorAll('th[data-sort]').forEach(th=> th.onclick=()=>{
     const i=+th.dataset.sort; S.ui.sort = S.ui.sort&&S.ui.sort.i===i ? (S.ui.sort.dir>0?{i,dir:-1}:null) : {i,dir:1}; renderTable();
   });
-  document.querySelectorAll('tbody tr[data-row]').forEach(tr=> tr.onclick=()=>openRecord(S.ui.key, +tr.dataset.row));
+  document.querySelectorAll('tbody tr[data-row]').forEach(tr=> tr.onclick=()=>{ if(/employee|resource/i.test(S.ui.key+' '+(m.title||''))) openResourceProfile(S.ui.key,+tr.dataset.row); else openRecord(S.ui.key,+tr.dataset.row); });
 }
 
 function cell(m,r,i){
@@ -587,7 +616,7 @@ function rvBars(list, metric){
   const top=[...list].sort((a,b)=>b[metric]-a[metric]).slice(0,8);
   const max=Math.max(...top.map(x=>Math.abs(x[metric])),1);
   return `<div class="hbars">${top.map((x,i)=>`
-    <div class="hbar"><span class="nm" title="${esc(x.name)}">${esc(x.name)}${x.headcount?` <span class="chip t-gray">${x.headcount}</span>`:''}</span>
+    <div class="hbar"><span class="nm" title="${esc(x.name)}">${(x.row?`<button type="button" class="resource-link" data-open="employees:${x.row}">${esc(x.name)}</button>`:esc(x.name))}${x.headcount?` <span class="chip t-gray">${x.headcount}</span>`:''}</span>
       <div class="track"><div class="fill" style="background:${x[metric]<0?C.pink:PALETTE[i%PALETTE.length]}" data-w="${(Math.abs(x[metric])/max*100).toFixed(1)}%"></div></div>
       <span class="val">${compact(x[metric])}</span></div>`).join('')}</div>`;
 }
@@ -607,7 +636,7 @@ function rvPeople(list){
     <div class="list">${list.map(x=>`
       <div class="li rv-li" data-open="employees:${x.row}" data-q="${esc([x.name,x.client,x.bu,x.loc,x.skill].join(' ').toLowerCase())}">
         <span class="ini" style="background:${hashColor(x.name)}">${esc(initials(x.name))}</span>
-        <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc([x.client,x.bu,x.loc,x.skill].filter(Boolean).join(' · '))}</div></div>
+        <div class="grow"><button type="button" class="resource-link">${esc(x.name)}</button><div class="s">${esc([x.client,x.bu,x.loc,x.skill].filter(Boolean).join(' · '))}</div></div>
         <div class="rv-vals"><b>${compact(x.revenue)}</b><span>margin ${compact(x.margin)}</span></div></div>`).join('')}</div>`;
 }
 function rvSpocs(list){
@@ -683,7 +712,7 @@ function renderRevenueView(){
     ${clientSelector}
     <div class="clay rv-sum fade-in">
       <div class="rv-cap">${pick('client').length?esc(pick('client').join(', '))+' · ': 'All clients · '}${esc(when)}</div>
-      ${m==='revenue'?`<div><div class="sm">Consolidated Revenue</div><div class="num big">${inr(tot.r)}</div></div><div class="sm">${tot.h} resources in selected scope</div>`:`<div class="r2"><div><div class="sm">Revenue Base</div><div class="num mid">${inr(tot.r)}</div></div><div class="right"><div class="sm">Gross Margin</div><div class="num big pos">${inr(tot.g)}</div></div></div><div class="sm">${tot.r?Math.round(tot.g/tot.r*1000)/10:0}% margin · ${tot.h} resources</div>`}
+      ${m==='revenue'?`<div><div class="sm">${pick('client').length?'Selected Client Revenue':'Consolidated Revenue'}</div><div class="num big">${inr(k.revenue)}</div></div><div class="sm">${k.heads} resources in selected scope</div>`:`<div class="r2"><div><div class="sm">Revenue Base</div><div class="num mid">${inr(k.revenue)}</div></div><div class="right"><div class="sm">Gross Margin</div><div class="num big pos">${inr(k.margin)}</div></div></div><div class="sm">${k.pct}% margin · ${k.heads} resources</div>`}
     </div>
     ${clientTiles}
 

@@ -523,3 +523,6 @@ body{background:radial-gradient(ellipse at 15% 0%,rgba(55,105,170,.18),transpare
 .dash-client{width:100%;text-align:left;color:inherit;cursor:pointer}
 .dash-client:hover{border-color:rgba(91,140,255,.45);transform:translateY(-1px)}
 @media(max-width:720px){.rv-client-select{grid-template-columns:1fr}.rv-client-select .sub{grid-column:1}}
+
+/* Resource profile drill-down */
+.resource-link{padding:0;border:0;background:transparent;color:var(--blue-d,#3F6FF0);font:inherit;font-weight:900;text-align:left;cursor:pointer;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:3px}.resource-link:hover{text-decoration-color:currentColor}.resource-profile{padding-top:10px}.profile-section{margin:0 0 22px}.profile-section h4{margin:0 0 12px;padding-bottom:8px;border-bottom:1px solid var(--line);font-size:13px;font-weight:900;color:var(--ink)}.profile-value{min-height:40px;padding:10px 12px;border-radius:12px;background:var(--cream-2);box-shadow:var(--press);font-size:13px;font-weight:700;color:var(--ink);overflow-wrap:anywhere}
