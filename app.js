@@ -220,42 +220,37 @@ function emptyState(msg,icn){ return `<div class="empty">${ico(icn||'doc','xl')}
    ===================================================================== */
 async function showDashboard(force){
   $('#pageTitle').textContent='Dashboard';
-  S.rv.metric='revenue'; rvSave();
   if(!S.dash || force){ loading(); S.dash = await api('getDashboard'); }
   const d=S.dash, k=d.kpis||{};
   updateBell();
-
-  const kpi=(label,icn,value,foot,chipTone,chipTxt)=>`
-    <div class="clay kpi fade-in">
-      <div class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</div>
-      <div class="kpi-value">${value}</div>
-      <div class="kpi-foot">${chipTxt?`<span class="chip t-${chipTone}">${chipTxt}</span> `:''}${foot}</div>
-    </div>`;
-
+  const kpi=(label,icn,value,foot)=>`
+    <div class="clay kpi fade-in"><div class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</div><div class="kpi-value">${value}</div><div class="kpi-foot">${foot}</div></div>`;
+  const bars=(list)=>{
+    if(!list || !list.length) return emptyState('No data available','chart');
+    const top=list.slice(0,10), max=Math.max(...top.map(x=>x.headcount||0),1);
+    return `<div class="hbars">${top.map((x,i)=>`<div class="hbar"><span class="nm" title="${esc(x.name)}">${esc(x.name)}</span><div class="track"><div class="fill" style="background:${PALETTE[i%PALETTE.length]}" data-w="${((x.headcount||0)/max*100).toFixed(1)}%"></div></div><span class="val">${x.headcount||0}</span></div>`).join('')}</div>`;
+  };
+  const clients=(d.byClient||[]).map(x=>`<button class="portfolio-row dash-client" type="button" data-dash-client="${esc(x.name)}"><div><b>${esc(x.name)}</b><span>${x.headcount} active resources</span></div><strong>${x.headcount}</strong><small>View revenue →</small></button>`).join('') || emptyState('No active clients','folder');
   $('#view').innerHTML = `
-    <div class="dashboard-intro fade-in"><div><div class="eyebrow">INITIATEFIRST · BUSINESS OVERVIEW</div><h2>Executive Dashboard</h2><p>Live operational snapshot from your employee tracker. Historical monthly revenue and margin are estimates based on current row values.</p></div><button class="btn btn-ghost" id="dashRefreshBtn">↻ Refresh</button></div>
-    <div id="rvBox" class="rv"></div>
+    <div class="dashboard-intro fade-in"><div><div class="eyebrow">INITIATEFIRST · WORKFORCE OVERVIEW</div><h2>Dashboard</h2><p>Client portfolio and active workforce snapshot. Financial analysis is available in the separate Revenue and Margin sections.</p></div><button class="btn btn-ghost" id="dashRefreshBtn">↻ Refresh</button></div>
+    <div class="kpis">
+      ${kpi('Clients','folder',k.clients||0,'Clients with Active / NP resources')}
+      ${kpi('Active Resources','user',k.active||0,'Currently active')}
+      ${kpi('Notice Period','calendar',k.notice||0,'Resources in notice period')}
+      ${kpi('Unique Skills','sliders',k.uniqueSkills||0,'Skills across Active / NP resources')}
+    </div>
     <div class="grid">
-      <div class="clay card span-6 fade-in">
-        <div class="card-h">${ico('dashboard','md')}<div class="grow"><h3>Headcount by BU</h3><div class="sub">Active + notice period</div></div></div>
-        ${donut(d.byBU)}
-      </div>
-      <div class="clay card span-6 fade-in">
-        <div class="card-h">${ico('send','md')}<div class="grow"><h3>Recent joiners</h3><div class="sub">Latest client start dates</div></div></div>
-        <div class="list">${(d.recent||[]).map(r=>`
-          <div class="li" data-open="employees:${r.row}">
-            <span class="ini" style="background:${hashColor(r.name)}">${esc(initials(r.name))}</span>
-            <div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.client)} · ${esc(r.skill)}</div></div>
-            <span class="chip t-blue">${esc(r.date)}</span></div>`).join('') || emptyState('No recent joiners','user')}
-        </div>
-      </div>
+      <div class="clay card span-6 fade-in"><div class="card-h">${ico('folder','md')}<div class="grow"><h3>Client-wise Resource Distribution</h3><div class="sub">Active + notice period · Select a client to open its revenue view</div></div></div><div class="client-portfolio">${clients}</div></div>
+      <div class="clay card span-6 fade-in"><div class="card-h">${ico('sliders','md')}<div class="grow"><h3>Resource Skills</h3><div class="sub">Active + notice period headcount by skill</div></div></div>${bars(d.bySkill)}</div>
+      <div class="clay card span-6 fade-in"><div class="card-h">${ico('dashboard','md')}<div class="grow"><h3>Headcount by Business Unit</h3><div class="sub">Active + notice period</div></div></div>${donut(d.byBU)}</div>
+      <div class="clay card span-6 fade-in"><div class="card-h">${ico('send','md')}<div class="grow"><h3>Recent Joiners</h3><div class="sub">Latest client start dates</div></div></div><div class="list">${(d.recent||[]).map(r=>`<div class="li" data-open="employees:${r.row}"><span class="ini" style="background:${hashColor(r.name)}">${esc(initials(r.name))}</span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.client)} · ${esc(r.skill)}</div></div><span class="chip t-blue">${esc(r.date)}</span></div>`).join('') || emptyState('No recent joiners','user')}</div></div>
     </div>`;
-
   if($('#dashRefreshBtn')) $('#dashRefreshBtn').onclick=()=>showDashboard(true);
-  requestAnimationFrame(()=> document.querySelectorAll('[data-h]').forEach(el=>{ el.style.height=el.dataset.h; }));
-  requestAnimationFrame(()=> document.querySelectorAll('[data-w]').forEach(el=>{ el.style.width=el.dataset.w; }));
+  $('#view').querySelectorAll('[data-dash-client]').forEach(b=>b.onclick=()=>{
+    S.rv.metric='revenue'; S.rv.sel=S.rv.sel||{}; S.rv.sel.client=[b.dataset.dashClient]; rvSave(); go({name:'revenue'});
+  });
+  requestAnimationFrame(()=>document.querySelectorAll('[data-w]').forEach(el=>{el.style.width=el.dataset.w;}));
   bindOpeners($('#view'));
-  loadRevenueView();
 }
 
 function trendChart(t){
@@ -668,10 +663,10 @@ function renderRevenueView(){
   else panel=`
     ${empty?rvEmpty(d,pick('client')):''}
     <div class="kpis">
-      ${kpi('Revenue','chart',compact(k.revenue),inr(k.revenue),m==='revenue')}
-      ${kpi('Margin','check',compact(k.margin),inr(k.margin),m==='margin')}
-      ${kpi('Margin %','dashboard',k.pct+'%','of revenue',false)}
-      ${kpi('Consultants','user',k.heads,'billing in period',false)}
+      ${m==='revenue'?kpi('Total Revenue','chart',compact(k.revenue),inr(k.revenue),true):kpi('Revenue Base','chart',compact(k.revenue),inr(k.revenue),false)}
+      ${m==='margin'?kpi('Gross Margin','check',compact(k.margin),inr(k.margin),true):''}
+      ${m==='margin'?kpi('Margin %','dashboard',k.pct+'%','of revenue',false):kpi('Resources','user',k.heads,'included in selected revenue',false)}
+      ${m==='margin'?kpi('Resources','user',k.heads,'included in selected margin',false):''}
     </div>
     <div class="grid rv-grid">
       ${card(12,'chart','Monthly trend',esc(period),trendChart(tr))}
@@ -682,18 +677,15 @@ function renderRevenueView(){
       ${card(6,'user',`Top consultants by ${mv}`,'Top 8',rvBars(d.people,mv))}
     </div>`;
 
+  const clientSelector = (m==='revenue'||m==='margin') ? `<div class="clay rv-filters rv-client-select"><label for="rvClientSelect"><b>Client</b></label><select id="rvClientSelect" class="input"><option value="">All Clients (Consolidated)</option>${(fcs.find(x=>x.key==='client')?.values||[]).map(v=>`<option value="${esc(v)}"${pick('client').includes(v)?' selected':''}>${esc(v)}</option>`).join('')}</select><div class="sub">${pick('client').length?'Showing only '+esc(pick('client').join(', ')):'Showing consolidated data across all clients'}</div></div>` : '';
+  const clientTiles = (m==='revenue'||m==='margin') ? '' : `<div class="rv-tiles"><button type="button" class="clay rv-tile${pick('client').length?'':' sel'}" data-tile=""><span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${compact(mv==='margin'?tot.g:tot.r)}</span><span class="sm">${tot.h} resources</span></button>${tiles.map(tile).join('')}</div>`;
   box.innerHTML = `
+    ${clientSelector}
     <div class="clay rv-sum fade-in">
-      <div class="rv-cap">All clients · ${esc(when)}</div>
-      <div class="r2"><div><div class="sm">Revenue</div><div class="num big">${inr(tot.r)}</div></div>
-        <div class="right"><div class="sm">Margin</div><div class="num mid pos">${inr(tot.g)}</div></div></div>
-      <div class="sm">${tot.h} consultants · ${tot.r?Math.round(tot.g/tot.r*1000)/10:0}% margin</div>
+      <div class="rv-cap">${pick('client').length?esc(pick('client').join(', '))+' · ': 'All clients · '}${esc(when)}</div>
+      ${m==='revenue'?`<div><div class="sm">Consolidated Revenue</div><div class="num big">${inr(tot.r)}</div></div><div class="sm">${tot.h} resources in selected scope</div>`:`<div class="r2"><div><div class="sm">Revenue Base</div><div class="num mid">${inr(tot.r)}</div></div><div class="right"><div class="sm">Gross Margin</div><div class="num big pos">${inr(tot.g)}</div></div></div><div class="sm">${tot.r?Math.round(tot.g/tot.r*1000)/10:0}% margin · ${tot.h} resources</div>`}
     </div>
-    <div class="rv-tiles">
-      <button type="button" class="clay rv-tile${pick('client').length?'':' sel'}" data-tile="">
-        <span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${compact(mv==='margin'?tot.g:tot.r)}</span><span class="sm">${tot.h} resources</span></button>
-      ${tiles.map(tile).join('')}
-    </div>
+    ${clientTiles}
 
     <div class="clay rv-filters fade-in">
       <div class="rv-fh" data-toggle>
@@ -717,6 +709,8 @@ function renderRevenueView(){
     </div>
     ${panel}`;
 
+  const clientSelect=box.querySelector('#rvClientSelect');
+  if(clientSelect) clientSelect.onchange=()=>{ f.sel.client=clientSelect.value?[clientSelect.value]:[]; loadRevenueView(); };
   box.onclick = e=>{
     const t=e.target;
     const tl=t.closest('[data-tile]'); if(tl){ f.sel.client=tl.dataset.tile?[tl.dataset.tile]:[]; loadRevenueView(); return; }
