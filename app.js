@@ -178,27 +178,46 @@ function bindChrome(){
 }
 
 function renderNav(){
-  const mods=S.boot.modules.filter(m=>m.available);
+  const employees=(S.boot.modules||[]).find(m=>m.key==='employees' && m.available);
+  const items=[
+    ['dashboard','Dashboard','dashboard'],['clients','Clients','folder'],
+    ['revenue','Revenue','chart'],['margin','Margin','check'],
+    ['resources','Resources','user'],['skills','Skills','sliders'],['spocs','SPOCs','chat']
+  ];
   $('#nav').innerHTML = `
-    <button class="nav-item" data-nav="dashboard">${ico('dashboard','sm')}<span>Dashboard</span></button>
     <div class="nav-label">Workspace</div>
-    ${mods.map(m=>`<button class="nav-item" data-nav="${m.key}">${ico(m.icon,'sm')}<span>${esc(m.title)}</span><span class="count">${m.count}</span></button>`).join('')}`;
+    ${items.map(([key,label,icn])=>`<button class="nav-item" data-nav="${key}">${ico(icn,'sm')}<span>${label}</span></button>`).join('')}
+    ${employees?`<div class="nav-label">Data</div><button class="nav-item" data-nav="employee-records">${ico('folder','sm')}<span>Resource Tracker</span><span class="count">${employees.count||''}</span></button>`:''}`;
   $('#nav').querySelectorAll('[data-nav]').forEach(b=> b.onclick=()=>{
-    const k=b.dataset.nav; go(k==='dashboard'?{name:'dashboard'}:{name:'module',key:k});
+    const k=b.dataset.nav;
+    if(k==='dashboard') return go({name:'dashboard'});
+    if(k==='employee-records') return go({name:'module',key:'employees'});
+    go({name:'workspace',metric:k});
   });
 }
 
 function setActiveNav(){
   document.querySelectorAll('.nav-item').forEach(b=>{
     const k=b.dataset.nav||b.dataset.route;
-    b.classList.toggle('active', (S.route.name==='module'&&k===S.route.key)||(S.route.name!=='module'&&k===S.route.name));
+    const active=(S.route.name==='module'&&((k==='employee-records'&&S.route.key==='employees')||k===S.route.key)) ||
+      (S.route.name==='workspace'&&k===S.route.metric) ||
+      (S.route.name!=='module'&&S.route.name!=='workspace'&&k===S.route.name);
+    b.classList.toggle('active',active);
   });
 }
 
 function go(route){
   S.route=route; setActiveNav(); $('#sidebar').classList.remove('open');
   if(route.name!=='module') $('#globalSearch').value='';
-  if(route.name==='dashboard') return showDashboard(true);   // always read the sheet again when the dashboard is opened
+  if(route.name==='dashboard'){ S.rv.metric='overview'; S.rv.sel={}; rvSave(); return showDashboard(true); }
+  if(route.name==='workspace'){
+    S.rv.metric=route.metric||'overview';
+    if(route.client!==undefined) S.rv.sel.client=route.client?[route.client]:[];
+    rvSave();
+    if(!$('#rvBox')) $('#view').innerHTML='<div id="rvBox" class="rv"></div>';
+    if(S.rv.data) renderRevenueView(); else loadRevenueView();
+    return;
+  }
   if(route.name==='module'){ if(!route.q) delete S.data[route.key]; return showModule(route.key, route.q, route.openRow); }
   if(route.name==='audit') return showAudit();
 }
@@ -210,57 +229,22 @@ function emptyState(msg,icn){ return `<div class="empty">${ico(icn||'doc','xl')}
    ===================================================================== */
 async function showDashboard(force){
   $('#pageTitle').textContent='Dashboard';
-  if(!S.dash || force){ loading(); S.dash = await api('getDashboard'); }
-  const d=S.dash;
+  // Dashboard data is now sourced exclusively from All Emp Data via getRevenueView.
+  // The alerts panel remains available, but no PO/other-tab alerts are fabricated.
+  S.dash = { alerts: [] };
   updateBell();
-
-  // Build workforce/client/skill summaries from the existing employee tracker.
-  // No financial values are displayed on the main dashboard.
-  let workforce={rows:[],clients:[],skills:[],active:0,np:0,inactive:0,total:0};
-  try{
-    const raw=await api('getModuleData','employees');
-    const m=prep(raw), idx={};
-    m.columns.forEach(c=>idx[String(c.name||'').trim().toLowerCase()]=c.i);
-    const col=(...names)=>{ for(const n of names){ if(idx[n]!=null) return idx[n]; } return -1; };
-    const ci=col('client'), si=col('skill'), sti=col('status'), ni=col('employee name','name');
-    const rows=m.rows.map(r=>({row:r.r,name:ni>=0?r.d[ni]:'',client:ci>=0?r.d[ci]:'',skill:si>=0?r.d[si]:'',status:sti>=0?r.d[sti]:''}));
-    const current=rows.filter(r=>/^active$/i.test(r.status)||/^np$/i.test(r.status));
-    const countBy=key=>{const a={}; current.forEach(r=>{const v=(r[key]||'').trim()||'Not specified';a[v]=(a[v]||0)+1;});return Object.entries(a).map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count);};
-    workforce={rows,clients:countBy('client'),skills:countBy('skill'),active:rows.filter(r=>/^active$/i.test(r.status)).length,np:rows.filter(r=>/^np$/i.test(r.status)).length,inactive:rows.filter(r=>r.status&&!/^active$/i.test(r.status)&&!/^np$/i.test(r.status)).length,total:rows.length};
-  }catch(e){ console.warn('Workforce dashboard data unavailable',e); }
-
-  const kpi=(label,icn,value,sub)=>`<div class="clay kpi fade-in"><div class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</div><div class="kpi-value">${value}</div><div class="kpi-foot">${sub||''}</div></div>`;
-  const bars=list=>list.length?`<div class="soft-bars">${list.slice(0,8).map((x,i)=>`<div class="soft-bar-row"><span title="${esc(x.name)}">${esc(x.name)}</span><div class="soft-bar-track"><i style="width:${Math.max(2,x.count/Math.max(...list.map(y=>y.count),1)*100)}%"></i></div><b>${x.count}</b></div>`).join('')}</div>`:emptyState('No data available','chart');
-  const totalCurrent=workforce.active+workforce.np;
-  $('#view').innerHTML=`
-    <section class="soft-welcome"><div><div class="soft-eyebrow">CLIENT & WORKFORCE OVERVIEW</div><h2>${esc(S.boot.user.name.split(' ')[0])}, here's your workforce snapshot</h2><p>Client portfolio, active resources and skill distribution at a glance.</p></div><div class="soft-welcome-icon">${ico('user','xl')}</div></section>
-    <div class="kpis soft-kpis">
-      ${kpi('Total Clients','folder',workforce.clients.filter(x=>x.name!=='Not specified').length,'Clients with Active / NP resources')}
-      ${kpi('Active Resources','user',workforce.active,'Currently active')}
-      ${kpi('Notice Period','calendar',workforce.np,'Resources in notice period')}
-      ${kpi('Unique Skills','chart',workforce.skills.filter(x=>x.name!=='Not specified').length,'Skills across current workforce')}
-    </div>
-    <div class="grid soft-dashboard-grid">
-      <div class="clay card span-6 fade-in"><div class="card-h">${ico('folder','md')}<div class="grow"><h3>Client-wise Resource Distribution</h3><div class="sub">Active + notice period resources</div></div></div>${bars(workforce.clients)}</div>
-      <div class="clay card span-6 fade-in"><div class="card-h">${ico('chart','md')}<div class="grow"><h3>Resource Skills Distribution</h3><div class="sub">Active + notice period resources by skill</div></div></div>${bars(workforce.skills)}</div>
-      <div class="clay card span-6 fade-in"><div class="card-h">${ico('user','md')}<div class="grow"><h3>Workforce Snapshot</h3><div class="sub">Resource status from the employee tracker</div></div></div><div class="soft-status-grid"><div><b>${totalCurrent}</b><span>Active + NP</span></div><div><b>${workforce.active}</b><span>Active</span></div><div><b>${workforce.np}</b><span>Notice Period</span></div><div><b>${workforce.inactive}</b><span>Inactive / Other</span></div></div></div>
-      <div class="clay card span-6 fade-in"><div class="card-h">${ico('send','md')}<div class="grow"><h3>Recent Joiners</h3><div class="sub">Latest client start dates</div></div></div><div class="list">${(d.recent||[]).map(r=>`<div class="li" data-open="employees:${r.row}"><span class="ini" style="background:${hashColor(r.name)}">${esc(initials(r.name))}</span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.client)} · ${esc(r.skill)}</div></div><span class="chip t-blue">${esc(r.date)}</span></div>`).join('')||emptyState('No recent joiners','user')}</div></div>
-    </div>`;
-  bindOpeners($('#view'));
+  $('#view').innerHTML = '<div id="rvBox" class="rv"></div>';
+  loadRevenueView();
 }
 
-function trendChart(t){
+function trendChart(t, metric='revenue'){
   if(!t || !t.length) return emptyState('No monthly data yet','chart');
-  const max=Math.max(...t.map(x=>x.po),1);
-  return `<div class="cols">${t.map(x=>`
-    <div class="col">
-      <div class="tip">${esc(x.label)} · PO ${compact(x.po)} · Margin ${compact(x.margin)} · ${x.heads} people</div>
-      <div class="col-bars">
-        <div class="bar po" style="height:0" data-h="${(x.po/max*100).toFixed(1)}%"></div>
-        <div class="bar mg" style="height:0" data-h="${(Math.max(0,x.margin)/max*100).toFixed(1)}%"></div>
-      </div>
-      <div class="col-lbl">${esc(x.label)}</div>
-    </div>`).join('')}</div>`;
+  const values=t.map(x=>metric==='margin'?x.margin:x.po);
+  const max=Math.max(...values.map(v=>Math.abs(v)),1);
+  return `<div class="cols">${t.map(x=>{
+    const value=metric==='margin'?x.margin:x.po;
+    return `<div class="col"><div class="tip">${esc(x.label)} · ${metric==='margin'?'Margin':'Revenue'} ${compact(value)} · ${x.heads} people</div><div class="col-bars"><div class="bar ${metric==='margin'?'mg':'po'}" style="height:0" data-h="${(Math.abs(value)/max*100).toFixed(1)}%"></div></div><div class="col-lbl">${esc(x.label)}</div></div>`;
+  }).join('')}</div>`;
 }
 
 function donut(list){
@@ -325,7 +309,7 @@ function drawAlerts(tab){
 async function toggleAlerts(){
   const pop=$('#alertPop');
   if(!pop.hidden){ pop.hidden=true; return; }
-  if(!S.dash) S.dash=await api('getDashboard');
+  if(!S.dash) S.dash={ alerts:[] };
   drawAlerts('all'); pop.hidden=false;
 }
 function bindOpeners(root, after){
@@ -548,12 +532,16 @@ async function showAudit(){
    REVENUE EXPLORER  (cascading multi-select filters + revenue | margin switch)
    Data comes from getRevenueView in Code.gs
    ===================================================================== */
-S.rv = { sel: store.get('rvsel2', {}), metric: store.get('rvmetric2', 'revenue'), open: store.get('rvopen2', true), data: null, openKey: null };
+S.rv = { sel: store.get('rvsel2', {}), metric: 'overview', open: store.get('rvopen2', false), data: null, openKey: null, clientScopeKey: null };
+function rvSyncClientScope(){
+  const clients=S.rv.sel.client||[], key=[...clients].sort().join('\u0001');
+  if(key!==S.rv.clientScopeKey){ S.rv.sel.st=clients.length?['Active','NP']:[]; S.rv.clientScopeKey=key; }
+}
 function rvSave(){ const f=S.rv; store.set('rvsel2',f.sel); store.set('rvmetric2',f.metric); store.set('rvopen2',f.open); }
 
 async function loadRevenueView(){
   const box=$('#rvBox'); if(!box) return;
-  const f=S.rv;
+  const f=S.rv; rvSyncClientScope();
   if(f.data) box.style.opacity='.55'; else box.innerHTML='<div class="loader"><div class="blob"></div><div class="blob"></div><div class="blob"></div></div>';
   try{ f.data = await api('getRevenueView', null, null, null, f.sel); }
   catch(e){ box.style.opacity=''; box.innerHTML = emptyState('Could not load the revenue view: '+((e&&e.message)||'error')+'. Check that the latest Code.gs is deployed as a new version.','chart'); return; }
@@ -604,7 +592,7 @@ function rvPeople(list){
       <div class="li rv-li" data-open="employees:${x.row}" data-q="${esc([x.name,x.client,x.bu,x.loc,x.skill].join(' ').toLowerCase())}">
         <span class="ini" style="background:${hashColor(x.name)}">${esc(initials(x.name))}</span>
         <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc([x.client,x.bu,x.loc,x.skill].filter(Boolean).join(' · '))}</div></div>
-        <div class="rv-vals"><b>${compact(x.revenue)}</b><span>margin ${compact(x.margin)}</span></div></div>`).join('')}</div>`;
+        <span class="chip t-gray">${esc(x.status||'Resource')}</span></div>`).join('')}</div>`;
 }
 function rvSpocs(list){
   if(!list || !list.length) return emptyState('No client managers found for this selection','chat');
@@ -614,18 +602,20 @@ function rvSpocs(list){
       <div class="grow"><div class="t">${esc(x.name)} <span class="chip t-gray">${esc(x.client)}</span></div>
         <div class="s">${esc(x.bus.join(', ')||'No BU')} · ${x.count} resource${x.count===1?'':'s'}</div>
         <div class="s">${esc(x.names.slice(0,5).join(', '))}${x.names.length>5?' +'+(x.names.length-5)+' more':''}</div></div>
-      <div class="rv-vals"><b>${compact(x.revenue)}</b><span>team revenue</span></div></div>`).join('')}</div>`;
+      <span class="chip t-gray">${x.count} resources</span></div>`).join('')}</div>`;
 }
 
 function renderRevenueView(){
   const box=$('#rvBox'), f=S.rv, d=f.data; if(!box||!d) return;
-  if(!['revenue','margin','resources','spocs'].includes(f.metric)) f.metric='revenue';
+  if(!['overview','clients','revenue','margin','resources','skills','spocs'].includes(f.metric)) f.metric='overview';
   const m=f.metric, mv=m==='margin'?'margin':'revenue', k=d.kpi, sel=d.sel, fcs=d.facets;
   const pick=key=>sel[key]||[];
   const when=`${pick('month').length?pick('month').join(', '):'Full year'} ${pick('year').length?pick('year').join(', '):'(all years)'}`;
   const period=`${pick('client').length?pick('client').join(', '):'All clients'} · ${when}`;
   const active=fcs.filter(fc=>pick(fc.key).length && !(fc.key==='year' && pick('year').length===1 && pick('year')[0]===d.latestYear));
-  const tiles=d.tiles||[], tot=tiles.reduce((a,t)=>({r:a.r+t.revenue,g:a.g+t.margin,h:a.h+t.headcount}),{r:0,g:0,h:0});
+  const tiles=d.tiles||[], tot={r:k.revenue,g:k.margin,h:k.heads};
+  const selectedClients=pick('client');
+  const visibleTiles=selectedClients.length?tiles.filter(t=>selectedClients.includes(t.name)):tiles;
 
   const msField=fc=>{
     const s=pick(fc.key);
@@ -637,80 +627,102 @@ function renderRevenueView(){
       </div></div>`;
   };
   const tile=(t,i)=>{
-    const on=pick('client').includes(t.name), big=mv==='margin'?t.margin:t.revenue, small=mv==='margin'?'revenue '+compact(t.revenue):'margin '+compact(t.margin);
-    return `<button type="button" class="clay rv-tile${on?' sel':''}${t.revenue===0?' zero':''}" data-tile="${esc(t.name)}">
+    const on=pick('client').includes(t.name);
+    return `<button type="button" class="clay rv-tile${on?' sel':''}${t.headcount===0?' zero':''}" data-tile="${esc(t.name)}">
       <span class="clay-ico md ic-folder" style="--tile:${RV_GRAD[i%RV_GRAD.length]}">${icon('folder')}</span>
-      <b>${esc(t.name)}</b><span class="n">${compact(big)}</span><span class="sm">${t.headcount} resources · ${small}</span></button>`;
+      <b>${esc(t.name)}</b><span class="n">${t.headcount} resources</span><span class="sm">${on?'Selected client':'View client dashboard'}</span></button>`;
   };
   const mb=(key,label,icn,grad,sub)=>`<button type="button" class="clay rv-mb${m===key?' sel':''}" data-mb="${key}">
       <span class="clay-ico md ic-${icn}" style="--tile:${grad}">${icon(icn)}</span><b>${label}</b><span class="sm">${sub}</span></button>`;
-  const kpi=(label,icn,value,foot,on)=>`
-    <div class="clay kpi fade-in${on?' sel':''}"><div class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</div>
-      <div class="kpi-value">${value}</div><div class="kpi-foot">${foot}</div></div>`;
+  const kpi=(label,icn,value,foot,on)=>{
+    const target=label==='Clients'?'clients':label==='Resources'?'resources':label==='Skills'?'skills':null;
+    return `<button type="button" class="clay kpi fade-in${on?' sel':''}${target?' kpi-clickable':''}" ${target?`data-view-click="${target}"`:''}><div class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</div>
+      <div class="kpi-value">${value}</div><div class="kpi-foot">${foot}</div></button>`;
+  };
   const card=(span,icn,title,sub,body)=>`<div class="clay card span-${span} fade-in"><div class="card-h">${ico(icn,'md')}<div class="grow"><h3>${title}</h3><div class="sub">${sub}</div></div></div>${body}</div>`;
   const hasSBU=d.bySBU.some(x=>x.name!=='Unassigned');
   const tr=d.trend.map(x=>({label:x.label, po:x.revenue, margin:x.margin, heads:x.heads}));
   const empty=(k.revenue===0 && !d.trend.length);
 
   let panel='';
-  if(m==='resources') panel=card(12,'user','Resources',`${esc(period)} · ${(d.resources||[]).length} people`,rvPeople(d.resources));
+  if(m==='overview') panel=`
+    <div class="clay card fade-in span-12">
+      <div class="card-h">${ico('dashboard','md')}<div class="grow"><h3>Management overview</h3><div class="sub">Operational snapshot · ${esc(period)}</div></div></div>
+      <div class="kpis">
+        ${kpi('Clients','folder',tiles.length,'click to view client directory',false)}
+        ${kpi('Resources', 'user',k.heads,'click to view resources',false)}
+        ${kpi('Skills','sliders',(d.facets.find(x=>x.key==='skill')||{values:[]}).values.length,'click to explore skills',false)}
+        ${kpi('Business units','dashboard',d.byBU.length,'represented in selected scope',false)}
+      </div>
+      ${d.byBU.length?card(6,'dashboard','Headcount by BU','Operational headcount',donut(d.byBU)):''}
+      ${card(6,'send','Recent joiners',`${esc(period)} · latest client start dates`,(d.recent||[]).length?`<div class="list">${d.recent.map(r=>`<div class="li" data-open="employees:${r.row}"><span class="ini" style="background:${hashColor(r.name)}">${esc(initials(r.name))}</span><div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.client)} · ${esc(r.skill)}</div></div><span class="chip t-blue">${esc(r.date)}</span></div>`).join('')}</div>`:emptyState('No recent joiners for this selection','user'))}
+    </div>`;
+  else if(m==='clients'){
+    const clientCards=tiles.map((t,i)=>`<button type="button" class="clay client-directory-card" data-client-open="${esc(t.name)}"><span class="client-mark">${esc(initials(t.name))}</span><span class="client-name">${esc(t.name)}</span><span class="client-meta">${t.headcount} active / selected resources</span><span class="client-action">View client details →</span></button>`).join('');
+    panel=card(12,'folder','Client Directory',`${tiles.length} clients in the tracker`,clientCards?`<div class="client-directory">${clientCards}</div>`:emptyState('No clients found','folder'));
+  }
+  else if(m==='resources') panel=card(12,'user','Resources',`${esc(period)} · ${(d.resources||[]).length} people`,rvPeople(d.resources));
+  else if(m==='skills'){
+    const skillCounts={}; (d.resources||[]).forEach(r=>{ const skill=String(r.skill||'').trim(); if(skill) skillCounts[skill]=(skillCounts[skill]||0)+1; });
+    const skills=Object.entries(skillCounts).sort((a,b)=>b[1]-a[1]);
+    panel=card(12,'sliders','Skills Directory',`${skills.length} skills represented in the selected resources`,skills.length?`<div class="skill-directory">${skills.map(([name,count])=>`<button type="button" class="clay skill-chip" data-skill-open="${esc(name)}"><b>${esc(name)}</b><span>${count} resources</span><span class="skill-arrow">View resources →</span></button>`).join('')}</div>`:emptyState('No skill data available','sliders'));
+  }
   else if(m==='spocs') panel=card(12,'chat','SPOCs (client managers)',`${esc(period)} · ${(d.spocs||[]).length} contacts`,rvSpocs(d.spocs));
+  else if(m==='revenue') panel=`
+    ${empty?rvEmpty(d,pick('client')):''}
+    <div class="kpis">${kpi('Revenue','chart',compact(k.revenue),inr(k.revenue),true)}${kpi('Consultants','user',k.heads,'billing in period',false)}</div>
+    <div class="grid rv-grid">
+      ${card(12,'chart','Monthly revenue trend',esc(period),trendChart(tr,'revenue'))}
+      ${d.byBU.length?card(6,'dashboard','BU-wise revenue','Business unit',rvBars(d.byBU,'revenue')):''}
+      ${d.byLoc.length?card(6,'cloud','Location-wise revenue','Resource location',rvBars(d.byLoc,'revenue')):''}
+      ${pick('client').length!==1?card(6,'folder','Client-wise revenue','Clients',rvBars(d.byClient,'revenue')):''}
+      ${hasSBU?card(6,'sliders','Sub BU-wise revenue','Sub business unit',rvBars(d.bySBU,'revenue')):''}
+      ${card(6,'user','Top consultants by revenue','Top 8',rvBars(d.people,'revenue'))}
+      ${card(12,'user','Resources contributing to revenue',`${(d.resources||[]).length} resources · click a name for the full profile`,rvPeople(d.resources))}
+    </div>`;
   else panel=`
     ${empty?rvEmpty(d,pick('client')):''}
-    <div class="kpis">
-      ${kpi('Revenue','chart',compact(k.revenue),inr(k.revenue),m==='revenue')}
-      ${kpi('Margin','check',compact(k.margin),inr(k.margin),m==='margin')}
-      ${kpi('Margin %','dashboard',k.pct+'%','of revenue',false)}
-      ${kpi('Consultants','user',k.heads,'billing in period',false)}
-    </div>
+    <div class="kpis">${kpi('Margin','check',compact(k.margin),inr(k.margin),true)}${kpi('Margin %','dashboard',k.pct+'%','of revenue',false)}${kpi('Consultants','user',k.heads,'in selected period',false)}</div>
     <div class="grid rv-grid">
-      ${card(12,'chart','Monthly trend',esc(period),trendChart(tr))}
-      ${d.byBU.length?card(6,'dashboard',`BU-wise ${mv}`,'Business unit',rvBars(d.byBU,mv)):''}
-      ${d.byLoc.length?card(6,'cloud',`Location-wise ${mv}`,'Resource location',rvBars(d.byLoc,mv)):''}
-      ${pick('client').length!==1?card(6,'folder',`Client-wise ${mv}`,'Clients',rvBars(d.byClient,mv)):''}
-      ${hasSBU?card(6,'sliders',`Sub BU-wise ${mv}`,'Sub business unit',rvBars(d.bySBU,mv)):''}
-      ${card(6,'user',`Top consultants by ${mv}`,'Top 8',rvBars(d.people,mv))}
+      ${card(12,'chart','Monthly margin trend',esc(period),trendChart(tr,'margin'))}
+      ${d.byBU.length?card(6,'dashboard','BU-wise margin','Business unit',rvBars(d.byBU,'margin')):''}
+      ${d.byLoc.length?card(6,'cloud','Location-wise margin','Resource location',rvBars(d.byLoc,'margin')):''}
+      ${pick('client').length!==1?card(6,'folder','Client-wise margin','Clients',rvBars(d.byClient,'margin')):''}
+      ${hasSBU?card(6,'sliders','Sub BU-wise margin','Sub business unit',rvBars(d.bySBU,'margin')):''}
+      ${card(6,'user','Top consultants by margin','Top 8',rvBars(d.people,'margin'))}
+      ${card(12,'user','Resources contributing to margin',`${(d.resources||[]).length} resources · click a name for the full profile`,rvPeople(d.resources))}
     </div>`;
 
+  const navButton=(key,label,icn)=>`<button type="button" class="rv-nav-btn${m===key?' active':''}" data-mb="${key}"><span>${ico(icn,'sm')}</span>${label}</button>`;
   box.innerHTML = `
-    <div class="clay rv-sum fade-in">
-      <div class="rv-cap">All clients · ${esc(when)}</div>
-      <div class="r2"><div><div class="sm">Revenue</div><div class="num big">${inr(tot.r)}</div></div>
-        <div class="right"><div class="sm">Margin</div><div class="num mid pos">${inr(tot.g)}</div></div></div>
-      <div class="sm">${tot.h} consultants · ${tot.r?Math.round(tot.g/tot.r*1000)/10:0}% margin</div>
+    <div class="rv-dashboard-head"><div><div class="rv-h">${esc(selectedClients.length?selectedClients.join(', '):'All clients')}</div><div class="rv-note">${m==='overview'?'Operational overview · financial figures are hidden':esc(when)}</div></div>${['revenue','margin'].includes(m)?'<button type="button" class="btn btn-ghost" data-hide-financial>Hide financials</button>':''}<button type="button" class="btn btn-ghost rv-filter-trigger" data-toggle>${ico('sliders','sm')} Filters <span class="chip t-lavender">${active.length}</span></button></div>
+    <div class="rv-nav">
+      ${navButton('overview','Overview','dashboard')}
+      ${navButton('revenue','Revenue','chart')}
+      ${navButton('margin','Margin','check')}
+      ${navButton('resources','Resources','user')}
+      ${navButton('spocs','SPOCs','chat')}
     </div>
     <div class="rv-tiles">
-      <button type="button" class="clay rv-tile${pick('client').length?'':' sel'}" data-tile="">
-        <span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${compact(mv==='margin'?tot.g:tot.r)}</span><span class="sm">${tot.h} resources</span></button>
-      ${tiles.map(tile).join('')}
+      <button type="button" class="clay rv-tile${selectedClients.length?'':' sel'}" data-tile="">
+        <span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${tot.h} resources</span><span class="sm">${selectedClients.length?'Switch to consolidated view':'Current portfolio'}</span></button>
+      ${visibleTiles.map(tile).join('')}
     </div>
-
     <div class="clay rv-filters fade-in">
-      <div class="rv-fh" data-toggle>
-        ${ico('sliders','md')}
-        <div class="grow"><b>Filters</b><div class="sub">${active.length?active.length+' active':'Options narrow as you select'}</div></div>
-        <span class="rv-chev${f.open?' up':''}"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-      </div>
-      <div class="rv-fp${f.open?' open':''}"><div class="rv-fpi">
-        <div class="rv-fgrid">${fcs.map(msField).join('')}</div>
-        <div class="rv-fa"><button class="btn btn-ghost" data-reset>Reset all filters</button></div>
-      </div></div>
+      <div class="rv-fh" data-toggle>${ico('sliders','md')}<div class="grow"><b>Dashboard filters</b><div class="sub">${active.length?active.length+' active filters':'Choose period, status, BU, location and more'}</div></div><span class="rv-chev${f.open?' up':''}"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+      <div class="rv-fp${f.open?' open':''}"><div class="rv-fpi"><div class="rv-fgrid">${fcs.map(msField).join('')}</div><div class="rv-fa"><button class="btn btn-ghost" data-reset>Reset all filters</button></div></div></div>
       ${active.length?`<div class="rv-chips">${active.map(fc=>`<button class="chip t-lavender" data-clear="${esc(fc.key)}">${esc(fc.label)}: ${esc(pick(fc.key).join(', '))} ✕</button>`).join('')}</div>`:''}
-    </div>
-
-    <div class="rv-top"><div><div class="rv-h">${esc(period)}</div>${d.note?`<div class="rv-note">${esc(d.note)}</div>`:''}</div></div>
-    <div class="rv-mbs">
-      ${mb('revenue','Revenue','chart',RV_GRAD[2],compact(k.revenue))}
-      ${mb('margin','Margin','check',RV_GRAD[1],k.pct+'% of revenue')}
-      ${mb('resources','Resources','user',RV_GRAD[0],(d.resources||[]).length+' people')}
-      ${mb('spocs','SPOCs','chat',RV_GRAD[4],(d.spocs||[]).length+' contacts')}
     </div>
     ${panel}`;
 
   box.onclick = e=>{
     const t=e.target;
+    const viewClick=t.closest('[data-view-click]'); if(viewClick){ S.route={name:'workspace',metric:viewClick.dataset.viewClick}; setActiveNav(); S.rv.metric=viewClick.dataset.viewClick; rvSave(); renderRevenueView(); return; }
+    const clientOpen=t.closest('[data-client-open]'); if(clientOpen){ S.rv.sel.client=[clientOpen.dataset.clientOpen]; S.rv.metric='resources'; S.route={name:'workspace',metric:'resources'}; rvSave(); setActiveNav(); loadRevenueView(); return; }
+    const skillOpen=t.closest('[data-skill-open]'); if(skillOpen){ S.rv.sel.skill=[skillOpen.dataset.skillOpen]; S.rv.metric='resources'; S.route={name:'workspace',metric:'resources'}; rvSave(); setActiveNav(); loadRevenueView(); return; }
     const tl=t.closest('[data-tile]'); if(tl){ f.sel.client=tl.dataset.tile?[tl.dataset.tile]:[]; loadRevenueView(); return; }
     const mbt=t.closest('[data-mb]'); if(mbt){ f.metric=mbt.dataset.mb; rvSave(); renderRevenueView(); return; }
+    if(t.closest('[data-hide-financial]')){ f.metric='overview'; rvSave(); renderRevenueView(); return; }
     if(t.closest('[data-toggle]')){
       f.open=!f.open; rvSave();
       box.querySelector('.rv-fp').classList.toggle('open',f.open);
