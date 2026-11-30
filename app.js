@@ -218,19 +218,20 @@ async function showDashboard(force){
   const d=S.dash, k=d.kpis||{};
   updateBell();
 
-  const kpi=(label,icn,value,foot,chipTone,chipTxt)=>`
-    <div class="clay kpi fade-in">
-      <div class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</div>
-      <div class="kpi-value">${value}</div>
-      <div class="kpi-foot">${chipTxt?`<span class="chip t-${chipTone}">${chipTxt}</span> `:''}${foot}</div>
-    </div>`;
+  const kpi=(key,label,icn,value,foot)=>`
+    <button type="button" class="clay kpi kpi-click fade-in" data-dashboard-kpi="${key}" aria-label="View ${label} details">
+      <span class="kpi-top"><span class="kpi-label">${label}</span>${ico(icn,'lg')}</span>
+      <span class="kpi-value">${value}</span>
+      <span class="kpi-foot">${foot}</span>
+      <span class="kpi-hint">View details ${ico('arrow-right','xs')}</span>
+    </button>`;
 
   $('#view').innerHTML = `
     <div class="kpis">
-      ${kpi('Clients','folder',k.clients||0,'Clients with active / NP resources')}
-      ${kpi('Active resources','user',k.active||0,'Currently active')}
-      ${kpi('Notice period','calendar',k.notice||0,'Separate from active headcount')}
-      ${kpi('Total records','doc',k.totalEver||0,'All employee records')}
+      ${kpi('clients','Clients','folder',k.clients||0,'Clients with active / NP resources')}
+      ${kpi('active','Active resources','user',k.active||0,'Currently active')}
+      ${kpi('notice','Notice period','calendar',k.notice||0,'Separate from active headcount')}
+      ${kpi('all','Total records','doc',k.totalEver||0,'All employee records')}
     </div>
     <div class="grid">
       <div class="clay card span-6 fade-in">
@@ -251,6 +252,16 @@ async function showDashboard(force){
   requestAnimationFrame(()=> document.querySelectorAll('[data-h]').forEach(el=>{ el.style.height=el.dataset.h; }));
   requestAnimationFrame(()=> document.querySelectorAll('[data-w]').forEach(el=>{ el.style.width=el.dataset.w; }));
   bindOpeners($('#view'));
+  $('#view').querySelectorAll('[data-dashboard-kpi]').forEach(el=>el.addEventListener('click',()=>openDashboardKpi(el.dataset.dashboardKpi)));
+  $('#view').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>{S.rv.sel={bu:[el.dataset.bu]};rvSave();go({name:'resources'});}));
+}
+
+function openDashboardKpi(key){
+  if(key==='clients'){ go({name:'clients'}); return; }
+  if(key==='all'){ go({name:'module',key:'employees'}); return; }
+  S.rv.sel = {st:[key==='notice'?'NP':'Active']};
+  rvSave();
+  go({name:'resources'});
 }
 
 async function showAnalytics(section){
@@ -300,7 +311,7 @@ function donut(list){
   const stops=top.map((x,i)=>{ const s=acc/total*360; acc+=x.headcount; return `${PALETTE[i]} ${s}deg ${acc/total*360}deg`; }).join(',');
   return `<div class="donut-wrap">
     <div class="donut" style="background:conic-gradient(${stops})"><div class="donut-c"><div>${total}<small>people</small></div></div></div>
-    <div class="dl">${top.map((x,i)=>`<div><i style="background:${PALETTE[i]}"></i><span>${esc(x.name)}</span><b>${x.headcount}</b></div>`).join('')}</div>
+    <div class="dl">${top.map((x,i)=>`<button type="button" class="donut-row" data-bu="${esc(x.name==='Others'?'':x.name)}" ${x.name==='Others'?'disabled':''}><i style="background:${PALETTE[i]}"></i><span>${esc(x.name)}</span><b>${x.headcount}</b></button>`).join('')}</div>
   </div>`;
 }
 
