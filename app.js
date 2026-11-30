@@ -235,8 +235,8 @@ async function showDashboard(force){
     </div>
     <div class="grid">
       <div class="clay card span-6 fade-in">
-        <div class="card-h">${ico('dashboard','md')}<div class="grow"><h3>Headcount by BU</h3><div class="sub">Active + notice period</div></div></div>
-        ${donut(d.byBU)}
+        <div class="card-h">${ico('dashboard','md')}<div class="grow"><h3>Headcount by BU</h3><div class="sub" id="buChartSubtitle">All clients · Active + notice period</div></div><label class="dash-bu-filter-wrap" title="Filter headcount by client">${ico('filter','xs')}<select id="dashBuClientFilter" class="dash-bu-filter" aria-label="Filter Headcount by BU by client"><option value="">All clients</option>${(d.byClient||[]).map(c=>`<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('')}</select></label></div>
+        <div id="dashBuChart">${donut(d.byBU)}</div>
       </div>
       <div class="clay card span-6 fade-in">
         <div class="card-h">${ico('send','md')}<div class="grow"><h3>Recent joiners</h3><div class="sub">Latest client start dates</div></div></div>
@@ -254,6 +254,23 @@ async function showDashboard(force){
   bindOpeners($('#view'));
   $('#view').querySelectorAll('[data-dashboard-kpi]').forEach(el=>el.addEventListener('click',()=>openDashboardKpi(el.dataset.dashboardKpi)));
   $('#view').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>{S.rv.sel={bu:[el.dataset.bu]};rvSave();go({name:'resources'});}));
+  const buFilter=$('#dashBuClientFilter');
+  if(buFilter) buFilter.addEventListener('change',()=>updateDashboardBuChart(buFilter.value));
+}
+
+async function updateDashboardBuChart(client){
+  const chart=$('#dashBuChart'), subtitle=$('#buChartSubtitle');
+  if(!chart) return;
+  if(!client){ chart.innerHTML=donut((S.dash&&S.dash.byBU)||[]); }
+  else {
+    chart.innerHTML='<div class="dash-bu-loading">Loading headcount…</div>';
+    try{
+      const data=await api('getRevenueView',null,null,null,{client:[client],st:['Active','NP']});
+      chart.innerHTML=donut(data.byBU||[]);
+    }catch(e){ chart.innerHTML=emptyState('Could not load BU headcount for this client','dashboard'); }
+  }
+  if(subtitle) subtitle.textContent=(client||'All clients')+' · Active + notice period';
+  chart.querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>{S.rv.sel={client:client?[client]:[],bu:[el.dataset.bu],st:['Active','NP']};rvSave();go({name:'resources'});}));
 }
 
 function openDashboardKpi(key){
