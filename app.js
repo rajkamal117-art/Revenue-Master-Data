@@ -179,13 +179,13 @@ function bindChrome(){
 
 function renderNav(){
   const mods=S.boot.modules.filter(m=>m.available);
-  const core=[['dashboard','Dashboard','dashboard'],['clients','Clients','folder'],['revenue','Revenue','chart'],['margin','Margin','check'],['resources','Resources','user'],['skills','Skills','sliders'],['spocs','SPOCs','chat']];
+  const core=[['dashboard','Dashboard','dashboard'],['clients','Clients','folder'],['revenue','Revenue & Margin','chart'],['resources','Resources','user'],['skills','Skills','sliders'],['spocs','SPOCs','chat'],['monthlyClosures','Monthly Closures','calendar']];
   $('#nav').innerHTML = core.map(([key,label,ic])=>`<button class="nav-item" data-nav="${key}">${ico(ic,'sm')}<span>${label}</span></button>`).join('')+
     `<div class="nav-label">Data management</div>`+
-    mods.filter(m=>!['employees'].includes(m.key)).map(m=>`<button class="nav-item" data-nav="${m.key}">${ico(m.icon,'sm')}<span>${esc(m.title)}</span><span class="count">${m.count}</span></button>`).join('');
+    mods.filter(m=>!['employees','recruitmentClosures','commercialClosures'].includes(m.key)).map(m=>`<button class="nav-item" data-nav="${m.key}">${ico(m.icon,'sm')}<span>${esc(m.title)}</span><span class="count">${m.count}</span></button>`).join('');
   $('#nav').querySelectorAll('[data-nav]').forEach(b=> b.onclick=()=>{
     const k=b.dataset.nav;
-    if(['dashboard','clients','revenue','margin','resources','skills','spocs'].includes(k)) go({name:k});
+    if(['dashboard','clients','revenue','resources','skills','spocs','monthlyClosures'].includes(k)) go({name:k});
     else go({name:'module',key:k});
   });
 }
@@ -201,7 +201,8 @@ function go(route){
   S.route=route; setActiveNav(); $('#sidebar').classList.remove('open');
   if(route.name!=='module') $('#globalSearch').value='';
   if(route.name==='dashboard') return showDashboard(true);
-  if(['revenue','margin','resources','skills','spocs'].includes(route.name)) return showAnalytics(route.name);
+  if(['revenue','resources','skills','spocs'].includes(route.name)) return showAnalytics(route.name);
+  if(route.name==='monthlyClosures') return showMonthlyClosures();
   if(route.name==='clients') return showClients();
   if(route.name==='module'){ if(!route.q) delete S.data[route.key]; return showModule(route.key, route.q, route.openRow); }
   if(route.name==='audit') return showAudit();
@@ -282,10 +283,10 @@ function openDashboardKpi(key){
 }
 
 async function showAnalytics(section){
-  const labels={revenue:'Revenue',margin:'Margin',resources:'Resources',skills:'Skills',spocs:'SPOCs'};
+  const labels={revenue:'Revenue & Margin',resources:'Resources',skills:'Skills',spocs:'SPOCs'};
   $('#pageTitle').textContent=labels[section]||'Revenue';
   $('#view').innerHTML='<div id="rvBox" class="rv"></div>';
-  if(section==='revenue'||section==='margin') S.rv.metric=section;
+  if(section==='revenue') S.rv.metric='revenue';
   else if(section==='resources') S.rv.metric='resources';
   else if(section==='spocs') S.rv.metric='spocs';
   else S.rv.metric='resources';
@@ -585,6 +586,81 @@ function openRecord(key,rowNum){
 
 function closeDrawer(){
   $('#drawer').classList.remove('open'); $('#scrim').hidden=true;
+}
+
+/* =====================================================================
+   MONTHLY CLOSURES — recruitment, onboarding, commercial and revenue
+   ===================================================================== */
+const MC = { month: store.get('mc.month', String(new Date().getMonth()===0?12:new Date().getMonth())), year: store.get('mc.year', String(new Date().getMonth()===0?new Date().getFullYear()-1:new Date().getFullYear())), client: store.get('mc.client',''), category: store.get('mc.category','all') };
+const mcMonthNames=['January','February','March','April','May','June','July','August','September','October','November','December'];
+function mcDate(v){
+  if(!v) return null;
+  const s=String(v).trim();
+  const iso=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if(iso) return new Date(Number(iso[1]),Number(iso[2])-1,Number(iso[3]));
+  const m=s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
+  if(m){ const y=Number(m[3])<100?2000+Number(m[3]):Number(m[3]); return new Date(y,Number(m[2])-1,Number(m[1])); }
+  const d=new Date(s); return isNaN(d)?null:d;
+}
+function mcCol(m,names){ const wanted=names.map(x=>x.toLowerCase()); return m.columns.findIndex(c=>wanted.includes(String(c.name).trim().toLowerCase())); }
+function mcVal(m,row,names){ const i=mcCol(m,names); return i<0?'':row.d[i]||''; }
+function mcInPeriod(v){ const d=mcDate(v); return !!d && d.getFullYear()===Number(MC.year) && d.getMonth()+1===Number(MC.month); }
+function mcClientOk(v){ return !MC.client || String(v||'').trim()===MC.client; }
+function mcRow(label,value,sub){ return `<div class="clay kpi"><div class="kpi-top"><span class="kpi-label">${label}</span></div><div class="kpi-value">${value}</div><div class="kpi-foot">${sub||''}</div></div>`; }
+async function showMonthlyClosures(){
+  $('#pageTitle').textContent='Monthly Closures';
+  loading();
+  const available=(S.boot.modules||[]).map(x=>x.key);
+  const jobs=[['employees',true],['recruitmentClosures',(S.boot.modules||[]).some(x=>x.key==='recruitmentClosures'&&x.available)],['commercialClosures',(S.boot.modules||[]).some(x=>x.key==='commercialClosures'&&x.available)]];
+  const results={};
+  for(const [key,on] of jobs){
+    if(!on){ results[key]=null; continue; }
+    try{ results[key]=prep(await api('getModuleData',key)); S.data[key]=results[key]; }
+    catch(e){ results[key]=null; }
+  }
+  S.mcData=results;
+  try{ S.mcRevenue=await api('getRevenueView', MC.client||null, String(MC.year), mcMonthNames[Number(MC.month)-1], {}); }catch(e){ S.mcRevenue=null; }
+  renderMonthlyClosures();
+}
+function renderMonthlyClosures(){
+  const d=S.mcData||{}, emp=d.employees, rec=d.recruitmentClosures, com=d.commercialClosures;
+  const clientNames=[...new Set([...(emp?.rows||[]).map(r=>mcVal(emp,r,['Client'])),...(rec?.rows||[]).map(r=>mcVal(rec,r,['Client'])),...(com?.rows||[]).map(r=>mcVal(com,r,['Client']))].filter(Boolean))].sort();
+  const monthOptions=mcMonthNames.map((n,i)=>`<option value="${i+1}" ${Number(MC.month)===i+1?'selected':''}>${n}</option>`).join('');
+  const years=[...new Set([String(new Date().getFullYear()),String(new Date().getFullYear()-1),String(new Date().getFullYear()+1),...((emp?.rows||[]).map(r=>{const x=mcDate(mcVal(emp,r,['Client DOJ']));return x?String(x.getFullYear()):'';}))].filter(Boolean))].sort().reverse();
+  const yearOptions=years.map(y=>`<option value="${y}" ${String(MC.year)===y?'selected':''}>${y}</option>`).join('');
+  const empRows=(emp?.rows||[]).filter(r=>mcClientOk(mcVal(emp,r,['Client'])));
+  const onboard=empRows.filter(r=>mcInPeriod(mcVal(emp,r,['Client DOJ'])));
+  const recRows=(rec?.rows||[]).filter(r=>mcClientOk(mcVal(rec,r,['Client'])) && mcInPeriod(mcVal(rec,r,['Selection Date','Selected Date'])));
+  const comRows=(com?.rows||[]).filter(r=>{ const st=String(mcVal(com,r,['Status'])||'').toLowerCase(); const closed=!st || /approved|signed|closed|completed|executed/.test(st); return closed && mcClientOk(mcVal(com,r,['Client'])) && mcInPeriod(mcVal(com,r,['Closure Date','Approval Date','Signed Date'])); });
+  const categories=[['all','All'],['recruitment','Recruitment'],['onboarding','Onboardings'],['commercial','Commercial'],['revenue','Revenue']];
+  const hasRec=!!rec, hasCom=!!com, revenue=S.mcRevenue||null;
+  let detail='';
+  if(MC.category==='recruitment') detail=mcTable(rec,recRows,[['Candidate Name'],['Position / Skill','Role'],['Client'],['BU'],['Recruiter'],['Client Manager','SPOC'],['Selection Date','Selected Date'],['Recruitment Status','Status']],'Recruitment tracker');
+  else if(MC.category==='onboarding') detail=mcTable(emp,onboard,[['Employee Name'],['Client'],['BU'],['Skill'],['Recruiter'],['Client Manager'],['Client DOJ'],['Status']],'Employee onboarding details');
+  else if(MC.category==='commercial') detail=mcTable(com,comRows,[['Client'],['BU'],['Closure Type'],['SOW Number','SOW #'],['PO Number','PO #'],['Closure Date','Approval Date','Signed Date'],['Contract Value'],['Currency'],['Status']],'Commercial closure details');
+  else if(MC.category==='revenue') detail=`<div class="clay card"><b>Estimated revenue and margin contribution</b><p class="sub">Revenue: ${revenue?compact(revenue.kpi.revenue):'Unavailable'} · Margin: ${revenue?compact(revenue.kpi.margin):'Unavailable'} · ${esc(revenue?.note||'The existing sheet does not contain invoice-level actual billing history.')}</p><button class="btn btn-primary" id="mcGoRevenue">Open Revenue & Margin</button></div>`;
+  else detail=`<div class="grid"><div class="clay card span-6"><h3>Recruitment selections</h3>${mcTable(rec,recRows,[['Candidate Name'],['Client'],['BU'],['Recruiter'],['Selection Date','Selected Date'],['Recruitment Status','Status']],'Recruitment tracker')}</div><div class="clay card span-6"><h3>Actual client onboardings</h3>${mcTable(emp,onboard,[['Employee Name'],['Client'],['BU'],['Recruiter'],['Client DOJ'],['Status']],'Employee onboarding details')}</div><div class="clay card span-12"><h3>Commercial closures</h3>${mcTable(com,comRows,[['Client'],['Closure Type'],['SOW Number','SOW #'],['PO Number','PO #'],['Closure Date','Approval Date','Signed Date'],['Contract Value'],['Status']],'Commercial closure details')}</div></div>`;
+  const revenueFoot=revenue?`Estimated for ${mcMonthNames[Number(MC.month)-1]} ${MC.year}`:'Estimate unavailable';
+  $('#view').innerHTML=`<div class="mod-head fade-in">${ico('calendar','xl')}<div class="grow"><h2>Monthly Closure Report</h2><p>Recruitment selections, actual client onboardings, commercial events and revenue contribution</p></div><div class="row-actions"><button class="btn btn-ghost" id="mcManageRecruitment">Manage Recruitment</button><button class="btn btn-ghost" id="mcManageCommercial">Manage Commercial</button><button class="btn btn-ghost" id="mcRefresh">${ico('cloud','xs')} Refresh</button></div></div>
+    <div class="toolbar fade-in"><label class="field"><span>Month</span><select class="select" id="mcMonth">${monthOptions}</select></label><label class="field"><span>Year</span><select class="select" id="mcYear">${yearOptions}</select></label><label class="field"><span>Client</span><select class="select" id="mcClient"><option value="">All Clients</option>${clientNames.map(c=>`<option ${MC.client===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label></div>
+    <div class="kpis fade-in">${mcRow('Recruitment selections',rec?recRows.length:'—',rec?'Based on Selection Date':'Recruitment Tracker tab not configured')}${mcRow('Actual client onboardings',onboard.length,'Based on Client DOJ')}${mcRow('Commercial closures',com?comRows.length:'—',com?'Based on approved / signed closure date':'Commercial Register tab not configured')}${mcRow('Estimated revenue contribution',revenue?compact(revenue.kpi.revenue):'—',revenueFoot)}${mcRow('Estimated margin contribution',revenue?compact(revenue.kpi.margin):'—','Derived from existing Revenue and Margin fields')}</div>
+    <div class="clay card fade-in"><div class="card-h"><div class="grow"><h3>Closure category</h3><div class="sub">Select a category to see the underlying records below</div></div></div><div class="seg" id="mcCats">${categories.map(([k,l])=>`<button type="button" data-mccat="${k}" class="${MC.category===k?'on':''}">${l}</button>`).join('')}</div></div>
+    ${(!hasRec||!hasCom)?`<div class="clay card fade-in"><b>Tracker setup required</b><p class="sub">Create the Recruitment Tracker and Commercial Closure Register tabs using the headers in the included setup guide. Until then, those two categories remain unavailable; no closure values are assumed.</p></div>`:''}
+    <div id="mcDetails" class="fade-in">${detail}</div>`;
+  $('#mcMonth').onchange=e=>{MC.month=e.target.value;store.set('mc.month',MC.month);renderMonthlyClosures();};
+  $('#mcYear').onchange=e=>{MC.year=e.target.value;store.set('mc.year',MC.year);renderMonthlyClosures();};
+  $('#mcClient').onchange=e=>{MC.client=e.target.value;store.set('mc.client',MC.client);renderMonthlyClosures();};
+  $('#mcCats').querySelectorAll('[data-mccat]').forEach(b=>b.onclick=()=>{MC.category=b.dataset.mccat;store.set('mc.category',MC.category);renderMonthlyClosures();});
+  $('#mcRefresh').onclick=()=>showMonthlyClosures();
+  $('#mcManageRecruitment').onclick=()=>go({name:'module',key:'recruitmentClosures'});
+  $('#mcManageCommercial').onclick=()=>go({name:'module',key:'commercialClosures'});
+  if($('#mcGoRevenue')) $('#mcGoRevenue').onclick=()=>go({name:'revenue'});
+}
+function mcTable(mod,rows,fields,title){
+  if(!mod) return `<div class="empty">${esc(title)} is not configured yet. Add the tracker tab and redeploy the updated Code.gs.</div>`;
+  const cols=fields.map(f=>mcCol(mod,f)).filter(i=>i>=0);
+  if(!rows.length) return `<div class="empty">No ${esc(title.toLowerCase())} found for this month and client selection.</div>`;
+  return `<div class="table-scroll"><table><thead><tr>${cols.map(i=>`<th>${esc(mod.columns[i].name)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(i=>`<td>${esc(r.d[i]||'—')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 
 /* =====================================================================

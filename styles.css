@@ -1436,3 +1436,51 @@ tr:hover td{background:rgba(91,192,224,.12)!important}
   #view:has(>.kpis) .kpi{min-height:138px;padding:15px}
   #view:has(>.kpis) .kpi .kpi-value{font-size:30px!important}
 }
+
+
+/* READABILITY FIX — greeting and dashboard KPI figures */
+#greetHi.greet-hi{
+  color:#173F5B!important;
+  font-size:15px!important;
+  font-weight:850!important;
+  letter-spacing:.1px;
+  text-shadow:0 1px 0 rgba(255,255,255,.75);
+}
+#greetHi.greet-hi + .greet-title,
+.greet .greet-title{
+  color:#173F5B!important;
+  text-shadow:0 1px 0 rgba(255,255,255,.72);
+}
+#view:has(>.kpis) .kpi .kpi-value,
+#view:has(>.kpis) .kpi .kpi-label,
+#view:has(>.kpis) .kpi .kpi-foot{
+  color:#153B55!important;
+  text-shadow:none!important;
+  opacity:1!important;
+}
+#view:has(>.kpis) .kpi .kpi-value{
+  font-weight:900!important;
+  font-size:36px!important;
+  letter-spacing:-.7px;
+}
+#view:has(>.kpis) .kpi .kpi-label{
+  font-weight:850!important;
+}
+#view:has(>.kpis) .kpi .kpi-foot{
+  font-weight:650!important;
+}
+@media(max-width:760px){
+  #view:has(>.kpis) .kpi .kpi-value{font-size:30px!important}
+}
+
+
+/* MONTHLY CLOSURES — report layout */
+#mcCats{flex-wrap:wrap;gap:5px}
+#mcCats button{white-space:nowrap}
+#view .toolbar .field{min-width:170px;flex:1 1 170px}
+#view .toolbar .field>span{font-size:11px;font-weight:800;color:var(--ink-2)}
+#view .kpis .kpi{min-width:0}
+#mcDetails .table-scroll{max-height:560px;overflow:auto}
+#mcDetails .empty{padding:24px;text-align:center;color:var(--ink-2)}
+#mcDetails .card h3{margin:0 0 12px}
+@media(max-width:760px){#mcCats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#mcCats button{padding:9px 7px;font-size:12px}}
