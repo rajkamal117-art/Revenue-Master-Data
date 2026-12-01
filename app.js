@@ -214,7 +214,7 @@ function emptyState(msg,icn){ return `<div class="empty">${ico(icn||'doc','xl')}
    DASHBOARD
    ===================================================================== */
 async function showDashboard(force){
-  $('#pageTitle').textContent='Dashboard';
+  $('#pageTitle').textContent='Business Overview';
   if(!S.dash || force){ loading(); S.dash = await api('getDashboard'); }
   const d=S.dash, k=d.kpis||{};
   updateBell();
