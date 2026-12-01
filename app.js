@@ -149,8 +149,8 @@ async function startApp(){
     $('#sheetLink').href = S.boot.app.url;
     $('#avatar').title = S.boot.user.email + ' · ' + S.boot.user.role;
     $('#logoutBtn').hidden = !S.boot.requireLogin;
-    const hr=new Date().getHours();
-    $('#greetHi').textContent = (hr<12?'Good Morning':hr<17?'Good Afternoon':'Good Evening') + ', InitiateFirst! ☀️';
+    // Keep the time-based greeting exclusively inside the Dashboard welcome card.
+    $('#greetHi').textContent = '';
     renderNav();
     go({name:'dashboard'});
   }catch(e){

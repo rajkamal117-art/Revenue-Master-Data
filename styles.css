@@ -1509,3 +1509,6 @@ tr:hover td{background:rgba(91,192,224,.12)!important}
   margin:0 !important;
   padding:0 !important;
 }
+
+/* HEADER CLEANUP — greeting is shown only in the Dashboard welcome card */
+#greetHi{display:none!important}
