@@ -1497,3 +1497,15 @@ tr:hover td{background:rgba(91,192,224,.12)!important}
 .mc-resource-row:hover{background:rgba(112,164,255,.10)}
 .mc-resource-row:focus{outline:2px solid rgba(92,137,235,.65);outline-offset:-2px}
 @media(max-width:700px){.rh-welcome{padding:21px 20px;border-radius:20px}.mc-onboarding-kpi{max-width:none}}
+
+/* Dashboard cleanup: remove the oversized decorative banner above the welcome card. */
+#view:has(>.rh-welcome):before,
+#view:has(>.rh-welcome):after,
+#view:has(>.kpis):before,
+#view:has(>.kpis):after{
+  display:none !important;
+  content:none !important;
+  height:0 !important;
+  margin:0 !important;
+  padding:0 !important;
+}
