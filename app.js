@@ -216,7 +216,8 @@ function renderNav(){
     const k=b.dataset.nav;
     if(['dashboard','clients','revenue','resources','skills','spocs','monthlyClosures'].includes(k)) go({name:k});
     else if(k==='resourceManagement') go({name:'resources'});
-    else if(['submissions','activities','ceoReview','tasks','meetings','intelligence','reminders','assistant'].includes(k)) go({name:k});
+    else if(k==='submissions'){ Object.assign(SUBV,{client:'',req:'',stage:'',period:'',q:''}); go({name:k}); }   // sidebar opens Submissions unfiltered (sort and req status are remembered)
+    else if(['activities','ceoReview','tasks','meetings','intelligence','reminders','assistant'].includes(k)) go({name:k});
     else go({name:'module',key:k});
   });
 }
@@ -242,6 +243,7 @@ function go(route){
   if(route.name==='monthlyClosures') return showMonthlyClosures();
   if(route.name==='clients') return showClients();
   if(route.name==='roster') return showRoster(route.status, route);
+  if(route.name==='entity') return showEntity(route.type, route.val);
   if(route.name==='module'){ if(!route.q) delete S.data[route.key]; return showModule(route.key, route.q, route.openRow); }
   if(route.name==='audit') return showAudit();
 }
@@ -285,7 +287,7 @@ async function showDashboard(force){
         <div class="list">${(d.recent||[]).map(r=>`
           <div class="li" data-open="employees:${r.row}">
             <span class="ini" style="background:${hashColor(r.name)}">${esc(initials(r.name))}</span>
-            <div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${esc(r.client)} · ${esc(r.skill)}</div></div>
+            <div class="grow"><div class="t">${esc(r.name)}</div><div class="s">${ent('client',r.client)} · ${ent('skill',r.skill)}</div></div>
             <span class="chip t-blue">${esc(r.date)}</span></div>`).join('') || emptyState('No recent joiners','user')}
         </div>
       </div>
@@ -295,7 +297,7 @@ async function showDashboard(force){
   requestAnimationFrame(()=> document.querySelectorAll('[data-w]').forEach(el=>{ el.style.width=el.dataset.w; }));
   bindOpeners($('#view'));
   $('#view').querySelectorAll('[data-dashboard-kpi]').forEach(el=>el.addEventListener('click',()=>openDashboardKpi(el.dataset.dashboardKpi)));
-  $('#view').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>go({name:'roster',status:'both',bu:el.dataset.bu,client:'all'})));
+  $('#view').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>openEntity('bu',el.dataset.bu)));
   const buFilter=$('#dashBuClientFilter');
   if(buFilter) buFilter.addEventListener('change',()=>updateDashboardBuChart(buFilter.value));
 }
@@ -597,11 +599,11 @@ function renderSubmissions(){
   const reqRows=scopeReqs.map(k=>{ const g=reqs[k], sc=scope.filter(x=>x.client+'|'+x.req===k); return {g,sc,last:Math.max(0,...sc.map(x=>x.t))}; })
     .sort((a,b)=>SUBV.sort==='old'?a.last-b.last:b.last-a.last);
   const reqTable=reqRows.length?`<table class="roster-table sub-req"><thead><tr><th>Requirement</th><th>Client</th><th>Req status</th><th>Last submission</th><th class="num">Profiles</th><th class="num">FBP</th><th class="num">In process</th><th class="num">Selected</th><th class="num">Onboarded</th><th class="num">Rejected</th><th class="num">Dropped</th></tr></thead><tbody>${
-    reqRows.map(({g,sc,last})=>`<tr class="click-row" tabindex="0" data-sub-req="${esc(g.key)}" title="Show the profiles for ${esc(g.req)}"><td><b>${esc(g.req)}</b><div class="sub">${esc(g.spoc||'')}</div></td><td>${esc(g.client)}</td><td>${reqChip(g.rstat)}</td><td>${fmtD(last)}</td><td class="num"><b>${sc.length}</b></td>${['fbp','process','selected','onboarded','rejected','dropped'].map(k=>{const n=count(sc,k);return `<td class="num">${n?`<span class="num-pill stg-${SUB_STAGE_INFO[k].tone}">${n}</span>`:'<span class="sub">–</span>'}</td>`;}).join('')}</tr>`).join('')}</tbody></table>`:emptyState('No requirements match these filters','search');
+    reqRows.map(({g,sc,last})=>`<tr class="click-row" tabindex="0" data-sub-req="${esc(g.key)}" title="Show the profiles for ${esc(g.req)}"><td><b>${esc(g.req)}</b><div class="sub">${entAny('spoc',g.spoc||'')}</div></td><td>${ent('client',g.client)}</td><td>${reqChip(g.rstat)}</td><td>${fmtD(last)}</td><td class="num"><b>${sc.length}</b></td>${['fbp','process','selected','onboarded','rejected','dropped'].map(k=>{const n=count(sc,k);return `<td class="num">${n?`<span class="num-pill stg-${SUB_STAGE_INFO[k].tone}">${n}</span>`:'<span class="sub">–</span>'}</td>`;}).join('')}</tr>`).join('')}</tbody></table>`:emptyState('No requirements match these filters','search');
 
   // ---- submissions list ----
   const listTable=list.length?`<table class="roster-table"><thead><tr><th>Date of sub</th><th>Candidate</th><th>Client</th><th>Requirement</th><th>Stage</th><th>Latest status (sheet)</th><th>Req status</th></tr></thead><tbody>${
-    list.slice(0,500).map(x=>`<tr class="click-row" tabindex="0" data-sub-row="${x.r.row}" title="Open ${esc(x.cand)}"><td>${fmtD(x.t)}</td><td><b>${esc(x.cand||'—')}</b></td><td>${esc(x.client)}</td><td>${esc(x.req)}</td><td>${stageChip(x)}</td><td>${esc(x.status||'—')}</td><td>${reqChip(reqs[x.client+'|'+x.req].rstat)}</td></tr>`).join('')}</tbody></table>${list.length>500?`<div class="sub" style="padding:12px">Showing the first 500 of ${list.length}. Narrow the filters to see the rest.</div>`:''}`:emptyState('No submissions match these filters','search');
+    list.slice(0,500).map(x=>`<tr class="click-row" tabindex="0" data-sub-row="${x.r.row}" title="Open ${esc(x.cand)}"><td>${fmtD(x.t)}</td><td><b>${esc(x.cand||'—')}</b></td><td>${ent('client',x.client)}</td><td>${esc(x.req)}</td><td>${stageChip(x)}</td><td>${esc(x.status||'—')}</td><td>${reqChip(reqs[x.client+'|'+x.req].rstat)}</td></tr>`).join('')}</tbody></table>${list.length>500?`<div class="sub" style="padding:12px">Showing the first 500 of ${list.length}. Narrow the filters to see the rest.</div>`:''}`:emptyState('No submissions match these filters','search');
 
   const sel=(id,label,opts)=>`<label class="sub-f${id==='subReq'?' sub-f-wide':''}"><span>${label}</span><select class="select" id="${id}">${opts}</select></label>`;
   $('#view').innerHTML=`
@@ -670,7 +672,7 @@ function renderActivities(){
     <div class="mod-head fade-in"><span class="clay-ico xl tone-mint" data-icon="calendar"></span><div class="grow"><h2>My Activities</h2><p>Your day-to-day work journal, commitments and follow-ups · saved to the “My Activities” tab</p></div>${sheetBtn('My Activities')}<button class="btn btn-mint" id="newActivity">＋ Log activity</button></div>
     <div class="kpis"><div class="clay kpi kpi-click${period==='today'?' sel':''}" role="button" tabindex="0" data-act-period="today"><span class="kpi-label">Activities today</span><span class="kpi-value">${countToday}</span><span class="kpi-foot">Recorded work entries</span></div><div class="clay kpi kpi-click${period==='all'?' sel':''}" role="button" tabindex="0" data-act-period="all"><span class="kpi-label">Total history</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">All recorded activities</span></div><div class="clay kpi kpi-click${period==='overdue'?' sel':''}" role="button" tabindex="0" data-act-period="overdue"><span class="kpi-label">Overdue follow-ups</span><span class="kpi-value">${overdue}</span><span class="kpi-foot">Based on follow-up dates</span></div></div>
     <div class="toolbar"><div class="segmented"><button data-period="today" class="${period==='today'?'active':''}">Today</button><button data-period="week" class="${period==='week'?'active':''}">This week</button><button data-period="month" class="${period==='month'?'active':''}">This month</button><button data-period="all" class="${period==='all'?'active':''}">All history</button></div><label class="search-pill">⌕ <input id="activitySearch" placeholder="Search your activities…" value="${esc(RH2.activityQuery)}"></label></div>
-    <div class="clay table-card"><div class="table-scroll"><table><thead><tr><th>Date</th><th>Client</th><th>Category</th><th>Activity</th><th>Outcome</th><th>Next action</th><th>Follow-up</th><th>Status</th><th></th></tr></thead><tbody>${filtered.map(r=>`<tr class="click-row" tabindex="0" data-activity-row="${esc(r['Activity ID'])}" title="Open this activity"><td>${esc(r['Activity Date'])}</td><td>${esc(r.Client)}</td><td>${esc(r.Category)}</td><td><b>${esc(r['Activity Title'])}</b><div class="sub">${esc(r.Description)}</div></td><td>${esc(r.Outcome)}</td><td>${esc(r['Next Action'])}</td><td>${esc(r['Follow-up Date'])}</td><td>${esc(r.Status)}</td><td><button class="btn btn-ghost btn-xs" data-edit-activity="${esc(r['Activity ID'])}">Edit</button></td></tr>`).join('')||`<tr><td colspan="9" class="sub" style="padding:28px;text-align:center">No activities found for this period. Log your first activity.</td></tr>`}</tbody></table></div></div>`;
+    <div class="clay table-card"><div class="table-scroll"><table><thead><tr><th>Date</th><th>Client</th><th>Category</th><th>Activity</th><th>Outcome</th><th>Next action</th><th>Follow-up</th><th>Status</th><th></th></tr></thead><tbody>${filtered.map(r=>`<tr class="click-row" tabindex="0" data-activity-row="${esc(r['Activity ID'])}" title="Open this activity"><td>${esc(r['Activity Date'])}</td><td>${ent('client',r.Client)}</td><td>${esc(r.Category)}</td><td><b>${esc(r['Activity Title'])}</b><div class="sub">${esc(r.Description)}</div></td><td>${esc(r.Outcome)}</td><td>${esc(r['Next Action'])}</td><td>${esc(r['Follow-up Date'])}</td><td>${esc(r.Status)}</td><td><button class="btn btn-ghost btn-xs" data-edit-activity="${esc(r['Activity ID'])}">Edit</button></td></tr>`).join('')||`<tr><td colspan="9" class="sub" style="padding:28px;text-align:center">No activities found for this period. Log your first activity.</td></tr>`}</tbody></table></div></div>`;
   $('#newActivity').onclick=()=>openActivityForm();
   $('#activitySearch').oninput=e=>{RH2.activityQuery=e.target.value;renderActivities();const el=$('#activitySearch');el.focus();el.setSelectionRange(el.value.length,el.value.length);};
   document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{RH2.activityPeriod=b.dataset.period;renderActivities();});
@@ -751,7 +753,7 @@ async function showHubRegister(key){
  <div class="kpis"><button type="button" class="clay kpi kpi-click sel" data-hub-mode="all"><span class="kpi-label">Total records</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">Show all · saved in ${esc(d.sheet)}</span></button><button type="button" class="clay kpi kpi-click" data-hub-mode="open"><span class="kpi-label">Open / active</span><span class="kpi-value">${rows.filter(isOpen).length}</span><span class="kpi-foot">Show items not completed</span></button><button type="button" class="clay kpi kpi-click" data-hub-mode="overdue"><span class="kpi-label">Overdue</span><span class="kpi-value">${overdue}</span><span class="kpi-foot">Show items past due date</span></button></div>
  <div class="toolbar"><label class="search-pill">⌕ <input id="hubSearch" placeholder="Search ${cfg.title.toLowerCase()}…"></label><button class="btn btn-ghost" id="hubExport">↓ Export CSV</button></div><div class="clay table-card"><div class="table-scroll" id="hubTable"></div></div>`;
  const cols=[cfg.id].concat(cfg.fields.map(f=>f[0]));
- const paint=()=>{const q=($('#hubSearch').value||'').toLowerCase(), filtered=rows.filter(r=>(mode==='all'||(mode==='open'?isOpen(r):isOver(r)))&&Object.values(r).join(' ').toLowerCase().includes(q));$('#hubTable').innerHTML=filtered.length?`<table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>${filtered.map(r=>`<tr class="click-row" tabindex="0" data-hub-row="${esc(r[cfg.id])}" title="Open this record">${cols.map(c=>`<td>${esc(r[c]||'')}</td>`).join('')}<td><button class="btn btn-ghost btn-xs" data-hub-edit="${esc(r[cfg.id])}">Edit</button></td></tr>`).join('')}</tbody></table>`:emptyState('No records yet. Add the first record to start building this register.','doc');};
+ const paint=()=>{const q=($('#hubSearch').value||'').toLowerCase(), filtered=rows.filter(r=>(mode==='all'||(mode==='open'?isOpen(r):isOver(r)))&&Object.values(r).join(' ').toLowerCase().includes(q));$('#hubTable').innerHTML=filtered.length?`<table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>${filtered.map(r=>`<tr class="click-row" tabindex="0" data-hub-row="${esc(r[cfg.id])}" title="Open this record">${cols.map(c=>`<td>${entTypeForCol(c)?ent(entTypeForCol(c),r[c]):esc(r[c]||'')}</td>`).join('')}<td><button class="btn btn-ghost btn-xs" data-hub-edit="${esc(r[cfg.id])}">Edit</button></td></tr>`).join('')}</tbody></table>`:emptyState('No records yet. Add the first record to start building this register.','doc');};
  paint(); $('#hubSearch').oninput=paint; $('#hubNew').onclick=()=>openHubRecord(key,null); $('#hubRefresh').onclick=()=>showHubRegister(key); $('#hubExport').onclick=()=>downloadCSV(cols,rows.map(r=>cols.map(c=>r[c]||'')),`Revenue-Hub-${key}.csv`); $('#hubTable').onclick=e=>{const b=e.target.closest('[data-hub-edit],[data-hub-row]');if(b){const id=b.dataset.hubEdit||b.dataset.hubRow;openHubRecord(key,rows.find(r=>r[cfg.id]===id));}};
  $('#hubTable').onkeydown=e=>{const b=e.target.closest('[data-hub-row]');if(b&&e.key==='Enter'){e.preventDefault();openHubRecord(key,rows.find(r=>r[cfg.id]===b.dataset.hubRow));}};
  document.querySelectorAll('[data-hub-mode]').forEach(k=>k.onclick=()=>{mode=k.dataset.hubMode;document.querySelectorAll('[data-hub-mode]').forEach(x=>x.classList.toggle('sel',x===k));paint();});
@@ -840,9 +842,10 @@ function renderRoster(){
   const cell=(p,c)=>{
     const v=p.r.d[c.i]||'';
     if(c.i===cols[0].i && c.name==='Employee Name') return `<td><div class="name-cell"><span class="ini" style="background:${hashColor(v)}">${esc(initials(v))}</span><b>${esc(v)}</b></div></td>`;
-    if(c.name==='Status') return `<td><span class="chip t-${toneFor(v)}">${esc(v)}</span></td>`;
+    if(c.name==='Status') return `<td><span class="stc stg-${toneFor(v)}">${esc(v)}</span></td>`;
     if(c.name==='Client DOJ') return `<td>${esc(v)}${tenure(p.r.v[c.i])?`<div class="sub">${tenure(p.r.v[c.i])}</div>`:''}</td>`;
-    return `<td>${esc(v)}</td>`;
+    const et=entTypeForCol(c.name==='Resource Loc'?'Resource Loc':c.name);
+    return `<td>${et?entAny(et,v):esc(v)}</td>`;
   };
   const table=list=>`<table class="roster-table"><thead><tr>${shownCols.map(c=>`<th>${esc(c.name==='Resource Loc'?'Location':c.name)}</th>`).join('')}</tr></thead><tbody>${
     list.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<tr data-row="${p.r.r}" tabindex="0" title="Open ${esc(p.name)}">${shownCols.map(c=>cell(p,c)).join('')}</tr>`).join('')}</tbody></table>`;
@@ -860,7 +863,7 @@ function renderRoster(){
     const aLabel=V==='clients'?'BU breakdown':'Clients', bLabel=V==='skills'?'Business units':'Skills';
     summary={label,aLabel,bLabel,rows};
     summary.html=rows.length?`<div class="clay table-card roster-group fade-in"><div class="table-scroll"><table class="roster-table roster-sum"><thead><tr><th>${label}</th><th class="num">${esc(st.label)} resources</th><th>${aLabel}</th><th>${bLabel}</th></tr></thead><tbody>${
-      rows.map(r=>`<tr data-drill="${esc(r.k)}" tabindex="0" title="Show the people in ${esc(r.k)}"><td><b>${esc(r.k)}</b></td><td class="num"><div class="bar-cell"><span class="bar"><i style="width:${Math.round(r.n/max*100)}%"></i></span><b>${r.n}</b></div></td><td><div class="mini-pills">${mini(r.a)}</div></td><td>${r.b.length} ${V==='skills'?'BU':'skill'}${r.b.length===1?'':'s'}${r.b.length?`<div class="sub">${esc(r.b.slice(0,3).map(x=>x[0]).join(', '))}${r.b.length>3?'…':''}</div>`:''}</td></tr>`).join('')}</tbody></table></div></div>`
+      rows.map(r=>`<tr data-drill="${esc(r.k)}" tabindex="0" title="Show the people in ${esc(r.k)}"><td><b>${ent(V==='clients'?'client':V==='bus'?'bu':'skill',r.k)}</b></td><td class="num"><div class="bar-cell"><span class="bar"><i style="width:${Math.round(r.n/max*100)}%"></i></span><b>${r.n}</b></div></td><td><div class="mini-pills">${mini(r.a)}</div></td><td>${r.b.length} ${V==='skills'?'BU':'skill'}${r.b.length===1?'':'s'}${r.b.length?`<div class="sub">${esc(r.b.slice(0,3).map(x=>x[0]).join(', '))}${r.b.length>3?'…':''}</div>`:''}</td></tr>`).join('')}</tbody></table></div></div>`
       :emptyState('Nothing to show for the current filters.','user');
   }
 
@@ -870,7 +873,7 @@ function renderRoster(){
 
   $('#view').innerHTML=`
     <div class="mod-head fade-in">${ico('user','xl')}<div class="grow"><h2>${esc(st.title)}</h2><p>Status “${esc(st.label)}” in All Emp Data · choose a card to change the view</p></div>
-      <button class="btn btn-ghost" id="rosterBack">${ico('arrow-left','xs')} Dashboard</button>
+      <button class="btn btn-ghost" id="rosterBack">← Dashboard</button>
       ${sheetBtn(m.sheet)}
       <button class="btn btn-ghost" id="rosterCsv">${ico('doc','xs')} Export</button>
       ${canEdit()?'<button class="btn btn-mint" id="rosterAdd">＋ Add new resource</button>':''}
@@ -889,7 +892,7 @@ function renderRoster(){
     <div class="roster-chips fade-in">${filt.length?filt.map(([k,t])=>`<button class="chip sel" data-roster-clear="${k}" title="Remove this filter">${esc(t)} ✕</button>`).join(''):''}${V==='people'||V==='clients'?`<button class="chip ${ROSTER.client==='all'&&!filt.length?'sel':''}" data-roster-client="all">All clients · ${people.length}</button>${clients.map(c=>`<button class="chip ${c===ROSTER.client?'sel':''}" data-roster-client="${esc(c)}">${esc(c)} · ${byClient[c].length}</button>`).join('')}`:''}</div>
     ${V!=='people'?summary.html:order.length?order.map(c=>`
       <div class="clay table-card roster-group fade-in">
-        <div class="roster-gh"><span class="clay-ico md ic-folder">${icon('folder')}</span><div class="roster-gt"><b>${esc(c)}</b><div class="sub">${groups[c].length} ${esc(st.label.toLowerCase())} resource${groups[c].length===1?'':'s'}${ROSTER.bu?' in '+esc(ROSTER.bu):''}</div></div>
+        <div class="roster-gh"><span class="clay-ico md ic-folder">${icon('folder')}</span><div class="roster-gt"><b>${ent('client',c)}</b><div class="sub">${groups[c].length} ${esc(st.label.toLowerCase())} resource${groups[c].length===1?'':'s'}${ROSTER.bu?' in '+esc(ROSTER.bu):''}</div></div>
           ${iBU?`<div class="roster-bus" aria-label="${esc(c)} headcount by BU">${buCounts(baseGroups[c]||[]).map(([b,n])=>`<button type="button" class="bu-pill${ROSTER.bu===b?' sel':''}" data-roster-bu="${esc(b)}" title="${ROSTER.bu===b?'Show all BUs':'Show only '+esc(b)}"><span>${esc(b)}</span><b>${n}</b></button>`).join('')}</div>`:''}</div>
         <div class="table-scroll">${table(groups[c])}</div>
       </div>`).join(''):emptyState(q?'No one matches your search.':`No ${st.label.toLowerCase()} resources for the current filters.`,'user')}`;
@@ -925,6 +928,143 @@ function renderRoster(){
     const open=()=>openRecord('employees',Number(tr.dataset.row));
     tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } };
   });
+}
+
+/* =====================================================================
+   ENTITY 360 — click any client, BU, skill, location or client manager
+   anywhere in the app to see all of its data. Names are links built with
+   ent(type, value); one document-level handler opens the page.
+   ===================================================================== */
+const ENT_TYPES = {
+  client:{label:'Client',          icon:'folder',  cols:['Client']},
+  bu:    {label:'Business unit',   icon:'chart',   cols:['BU']},
+  skill: {label:'Skill',           icon:'sliders', cols:['Skill']},
+  loc:   {label:'Location',        icon:'send',    cols:['Resource Loc','Location','BU - Location']},
+  spoc:  {label:'Client manager',  icon:'chat',    cols:['Client Manager','SPOC'], multi:true}
+};
+function entTypeForCol(name){
+  const n=String(name||'').trim().toLowerCase();
+  if(n==='client') return 'client'; if(n==='bu') return 'bu'; if(n==='skill') return 'skill';
+  if(n==='resource loc'||n==='location') return 'loc'; if(n==='client manager'||n==='spoc') return 'spoc';
+  return '';
+}
+const splitNames=v=>String(v||'').split(/\s*[,/]\s*/).map(x=>x.trim()).filter(Boolean);
+function ent(type,val,text){
+  const v=String(val==null?'':val).trim();
+  if(!type||!v||/^(unassigned|—|-|n\/a|na)$/i.test(v)) return esc(text==null?v:text);
+  return `<a href="#" class="ent" data-ent="${type}" data-ent-val="${esc(v)}" title="Show everything for ${esc(v)}">${esc(text==null?v:text)}</a>`;
+}
+function entAny(type,val){ return ENT_TYPES[type]&&ENT_TYPES[type].multi ? splitNames(val).map(n=>ent(type,n)).join(', ') : ent(type,val); }
+document.addEventListener('click',e=>{
+  const a=e.target.closest&&e.target.closest('[data-ent]'); if(!a) return;
+  e.preventDefault(); e.stopPropagation();
+  if($('#drawer')&&$('#drawer').classList.contains('open')) closeDrawer();
+  openEntity(a.dataset.ent, a.dataset.entVal);
+}, true);
+const ENTV = { back:null, status:'current' };
+function openEntity(type,val){
+  if(!ENT_TYPES[type]) return;
+  if(!S.route||S.route.name!=='entity'||S.route.type!==type||S.route.val!==val) ENTV.back = S.route&&S.route.name!=='entity' ? S.route : (ENTV.back||{name:'dashboard'});
+  go({name:'entity', type, val});
+}
+
+async function showEntity(type,val){
+  const T=ENT_TYPES[type]; if(!T) return go({name:'dashboard'});
+  $('#pageTitle').textContent=val;
+  loading();
+  try{
+    if(!S.data.employees) S.data.employees=prep(await api('getModuleData','employees'));
+    let subs=RH2.submissions;
+    if(!subs && (type==='client'||type==='spoc')){ try{ subs=RH2.submissions=await api('getSubmissions'); }catch(e){ subs=null; } }
+    renderEntity(type,val,subs);
+    if(type==='client') loadEntityRegisters(val);
+  }catch(e){ $('#view').innerHTML=emptyState(e.message||'Could not load data','search'); }
+}
+
+function renderEntity(type,val,subs){
+  const T=ENT_TYPES[type], m=S.data.employees;
+  const ci=name=>m.columns.findIndex(c=>String(c.name).trim().toLowerCase()===name.toLowerCase());
+  const colOf=t=>{ for(const n of ENT_TYPES[t].cols){ const i=ci(n); if(i>=0) return i; } return -1; };
+  const I={ st:ci('Status'), name:m.titleCol>=0?m.titleCol:ci('Employee Name'), doj:ci('Client DOJ') };
+  Object.keys(ENT_TYPES).forEach(t=>I[t]=colOf(t));
+  const low=String(val).toLowerCase();
+  const matches=r=>{ const i=I[type]; if(i<0) return false; const v=r.d[i]||''; return T.multi ? splitNames(v).some(x=>x.toLowerCase()===low) : String(v).trim().toLowerCase()===low; };
+  const all=m.rows.filter(matches);
+  const stOf=r=>String(r.d[I.st]||'').trim().toLowerCase();
+  const active=all.filter(r=>stOf(r)==='active'), np=all.filter(r=>stOf(r)==='np'), current=active.concat(np);
+  const people = ENTV.status==='active'?active : ENTV.status==='np'?np : ENTV.status==='all'?all : current;
+  const breakdown=(t,list)=>{ const i=I[t], o={}; if(i<0) return []; list.forEach(r=>{ const vals=ENT_TYPES[t].multi?splitNames(r.d[i]):[String(r.d[i]||'').trim()]; vals.filter(Boolean).forEach(v=>o[v]=(o[v]||0)+1); }); return Object.entries(o).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])); };
+  const others=Object.keys(ENT_TYPES).filter(t=>t!==type&&I[t]>=0);
+  const card=(k,label,n,foot)=>`<button type="button" class="rs-card${ENTV.status===k?' sel':''}" data-ent-status="${k}"><span class="rs-txt"><span class="rs-label">${label}</span><span class="rs-value">${n}</span><span class="rs-foot">${foot}</span></span></button>`;
+  const firstOther=others[0];
+  const dims=others.map(t=>{ const b=breakdown(t,current); return b.length?`<div class="clay ent-dim fade-in"><div class="ent-dim-h"><b>By ${esc(ENT_TYPES[t].label.toLowerCase())}</b><span class="sub">${b.length} · Active + NP</span></div><div class="ent-pills">${b.slice(0,24).map(([v,n])=>`<a href="#" class="bu-pill" data-ent="${t}" data-ent-val="${esc(v)}" title="Show everything for ${esc(v)}"><span>${esc(v)}</span><b>${n}</b></a>`).join('')}${b.length>24?`<span class="sub">+${b.length-24} more</span>`:''}</div></div>`:''; }).join('');
+  const pcols=['client','bu','skill','loc'].filter(t=>t!==type&&I[t]>=0);
+  const peopleTable=people.length?`<table class="roster-table"><thead><tr><th>Name</th>${pcols.map(t=>`<th>${esc(ENT_TYPES[t].label)}</th>`).join('')}<th>Status</th>${I.doj>=0?'<th>Client DOJ</th>':''}</tr></thead><tbody>${
+    people.slice().sort((a,b)=>String(a.d[I.name]).localeCompare(String(b.d[I.name]))).map(r=>`<tr data-row="${r.r}" class="click-row" tabindex="0" title="Open ${esc(r.d[I.name])}"><td><div class="name-cell"><span class="ini" style="background:${hashColor(r.d[I.name])}">${esc(initials(r.d[I.name]))}</span><b>${esc(r.d[I.name])}</b></div></td>${pcols.map(t=>`<td>${entAny(t,r.d[I[t]])}</td>`).join('')}<td><span class="stc stg-${toneFor(r.d[I.st])}">${esc(r.d[I.st]||'—')}</span></td>${I.doj>=0?`<td>${esc(r.d[I.doj]||'')}${tenure(r.v[I.doj])?`<div class="sub">${tenure(r.v[I.doj])}</div>`:''}</td>`:''}</tr>`).join('')}</tbody></table>`
+    : emptyState(`No ${ENTV.status==='np'?'notice-period':ENTV.status==='active'?'active':ENTV.status==='all'?'':'active or notice-period'} people for ${val}.`,'user');
+
+  // submissions (client / client manager)
+  let subHtml='';
+  if(subs&&subs.available&&(type==='client'||type==='spoc')){
+    const H=subs.headers||[], hi=re=>H.findIndex(h=>re.test(String(h).trim()));
+    const iC=hi(/^client$/i), iR=hi(/^requirement$/i), iS=hi(/^c-?\s*status$/i), iD=hi(/date of sub/i), iRS=hi(/^req status$/i), iSp=hi(/^spoc$/i);
+    const sv=(r,i)=>i>=0?String(r.values[i]||'').trim():'';
+    const rows=(subs.rows||[]).filter(r=>type==='client'?sv(r,iC).toLowerCase()===low:splitNames(sv(r,iSp)).some(x=>x.toLowerCase()===low));
+    if(rows.length){
+      const st={}; rows.forEach(r=>{ const k=subStage(sv(r,iS)); st[k]=(st[k]||0)+1; });
+      const rq={}; rows.forEach(r=>{ const k=sv(r,iC)+'|'+sv(r,iR); const t=subDate(sv(r,iD)); const g=rq[k]=rq[k]||{k,client:sv(r,iC),req:sv(r,iR),n:0,last:0,rs:'',fbp:0,proc:0,sel:0}; g.n++; if(t>=g.last){g.last=t;g.rs=reqState(sv(r,iRS));} const s2=subStage(sv(r,iS)); if(s2==='fbp')g.fbp++; if(s2==='process')g.proc++; if(s2==='selected'||s2==='onboarded')g.sel++; });
+      const reqs=Object.values(rq).sort((a,b)=>(a.rs==='Active'?-1:0)-(b.rs==='Active'?-1:0)||b.last-a.last);
+      const fmtD=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—';
+      subHtml=`<div class="clay table-card fade-in ent-sec"><div class="ent-sec-h"><b>Submissions</b><span class="sub">${rows.length} profiles · ${reqs.length} requirements</span><span class="grow"></span><button class="ent-link-btn" data-ent-subs="">Open in Submissions →</button></div>
+        <div class="ent-stages">${SUB_STAGE_ORDER.filter(k=>st[k]).map(k=>`<span class="stc stg-${SUB_STAGE_INFO[k].tone}">${esc(SUB_STAGE_INFO[k].label)} <b>${st[k]}</b></span>`).join('')}</div>
+        <div class="table-scroll"><table class="roster-table"><thead><tr><th>Requirement</th>${type==='spoc'?'<th>Client</th>':''}<th>Req status</th><th>Last submission</th><th class="num">Profiles</th><th class="num">FBP</th><th class="num">In process</th><th class="num">Selected / Onb</th></tr></thead><tbody>${
+          reqs.slice(0,15).map(g=>`<tr class="click-row" tabindex="0" data-ent-subs="${esc(g.k)}" title="Open ${esc(g.req)} in Submissions"><td><b>${esc(g.req)}</b></td>${type==='spoc'?`<td>${ent('client',g.client)}</td>`:''}<td><span class="stc stg-${REQ_TONE[g.rs]||'gray'}">${esc(g.rs)}</span></td><td>${fmtD(g.last)}</td><td class="num">${g.n}</td><td class="num">${g.fbp||'–'}</td><td class="num">${g.proc||'–'}</td><td class="num">${g.sel||'–'}</td></tr>`).join('')}</tbody></table>${reqs.length>15?`<div class="sub" style="padding:10px 14px">Showing 15 of ${reqs.length} requirements (active first).</div>`:''}</div></div>`;
+    }
+  }
+
+  $('#view').innerHTML=`
+    <div class="mod-head fade-in">${ico(T.icon,'xl')}<div class="grow"><h2>${esc(val)}</h2><p>${esc(T.label)} · everything recorded for it in All Emp Data${type==='client'||type==='spoc'?', Submissions and the registers':''}</p></div>
+      <button class="btn btn-ghost" id="entBack">← Back</button>${sheetBtn(m.sheet)}<button class="btn btn-ghost" id="entCsv">${ico('doc','xs')} Export</button></div>
+    <div class="roster-stats fade-in">
+      ${card('active','Active',active.length,'Show active people')}
+      ${card('np','Notice period',np.length,'Show NP people')}
+      ${card('current','Active + NP',current.length,'Current workforce')}
+      ${card('all','All records',all.length,'Including past / inactive')}
+    </div>
+    ${all.length?'':`<div class="clay sub-ctx">No rows in All Emp Data have ${esc(T.label)} = “${esc(val)}”.</div>`}
+    <div class="ent-dims">${dims}</div>
+    ${subHtml}
+    <div id="entRegs"></div>
+    <div class="clay table-card fade-in ent-sec"><div class="ent-sec-h"><b>People</b><span class="sub">${people.length} · ${ENTV.status==='all'?'all records':ENTV.status==='current'?'Active + NP':ENTV.status==='np'?'notice period':'active'}</span></div><div class="table-scroll">${peopleTable}</div></div>`;
+
+  $('#entBack').onclick=()=>go(ENTV.back||{name:'dashboard'});
+  $('#view').querySelectorAll('[data-ent-status]').forEach(b=>b.onclick=()=>{ ENTV.status=b.dataset.entStatus; renderEntity(type,val,subs); });
+  $('#view').querySelectorAll('tr[data-row]').forEach(tr=>{ const open=()=>openRecord('employees',Number(tr.dataset.row)); tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } }; });
+  $('#view').querySelectorAll('[data-ent-subs]').forEach(b=>b.onclick=()=>{ const k=b.dataset.entSubs;
+    Object.assign(SUBV,{client:'',req:'',reqStatus:'',period:'',stage:'',q:''});
+    if(k){ SUBV.client=k.split('|')[0]; SUBV.req=k; SUBV.view='list'; } else if(type==='client'){ SUBV.client=val; SUBV.view='reqs'; } else { SUBV.q=val; SUBV.view='list'; }
+    go({name:'submissions'}); });
+  $('#entCsv').onclick=()=>downloadCSV(['Name'].concat(pcols.map(t=>ENT_TYPES[t].label),['Status','Client DOJ']), people.map(r=>[r.d[I.name]].concat(pcols.map(t=>r.d[I[t]]||''),[r.d[I.st]||'', I.doj>=0?r.d[I.doj]:''])), `Revenue-Hub-${val.replace(/[^\w]+/g,'_')}.csv`);
+}
+
+/* Open tasks, reminders, meetings, intelligence and activities for a client (loaded after the page shows). */
+async function loadEntityRegisters(client){
+  const box=$('#entRegs'); if(!box) return;
+  const low=client.toLowerCase(), today=new Date().toISOString().slice(0,10);
+  const sources=[['tasks','Tasks & Follow-ups','tasks'],['reminders','Reminders','reminders'],['meetings','Meeting Register','meetings'],['intelligence','Client Intelligence','intelligence']];
+  try{
+    const res=await Promise.all(sources.map(([k])=>api('getHubRegister',k).catch(()=>({rows:[]})).then(d=>d.rows||[])).concat([api('getActivities').catch(()=>({rows:[]})).then(d=>d.rows||[])]));
+    if(!$('#entRegs')||S.route.name!=='entity'||S.route.val!==client) return;
+    const items=[];
+    res.forEach((rows,i)=>{ const label=i<4?sources[i][1]:'My Activities', route=i<4?sources[i][2]:'activities';
+      rows.filter(r=>String(r.Client||'').trim().toLowerCase()===low||Object.values(r).join(' ').toLowerCase().includes(low))
+        .forEach(r=>items.push({label,route,title:r.Task||r.Title||r.Topic||r['Activity Title']||'(untitled)',status:r.Status||'',due:r['Due Date']||r['Follow-up Date']||r['Next Review Date']||r['Activity Date']||'',open:!/complete|closed|cancel|dismiss|done/i.test(r.Status||'')})); });
+    if(!items.length){ box.innerHTML=''; return; }
+    const open=items.filter(x=>x.open).sort((a,b)=>String(a.due||'9').localeCompare(String(b.due||'9')));
+    box.innerHTML=`<div class="clay table-card fade-in ent-sec"><div class="ent-sec-h"><b>Tasks, reminders & notes</b><span class="sub">${open.length} open · ${items.length} total mentioning ${esc(client)}</span></div><div class="table-scroll"><table class="roster-table"><thead><tr><th>Item</th><th>Where</th><th>Status</th><th>Due / date</th></tr></thead><tbody>${
+      (open.length?open:items).slice(0,20).map(x=>`<tr class="click-row" tabindex="0" data-ent-go="${x.route}"><td><b>${esc(x.title)}</b></td><td>${esc(x.label)}</td><td>${esc(x.status||'—')}</td><td>${esc(x.due||'—')}${x.open&&x.due&&x.due<today?' <span class="stc stg-pink">Overdue</span>':''}</td></tr>`).join('')}</tbody></table></div></div>`;
+    box.querySelectorAll('[data-ent-go]').forEach(tr=>tr.onclick=()=>go({name:tr.dataset.entGo}));
+  }catch(e){ box.innerHTML=''; }
 }
 
 /* ---------- Open the matching Google Sheet tab ---------- */
@@ -996,7 +1136,8 @@ function cell(m,r,i){
   if(i===m.titleCol) return `<td><div class="name-cell"><span class="ini" style="background:${hashColor(d)}">${esc(initials(d))}</span>${esc(d)}</div></td>`;
   if(i===m.statusCol) return `<td>${d?`<span class="chip t-${toneFor(d)}">${esc(d)}</span>`:''}</td>`;
   const cls=[col.type==='number'?'num':'', r.fx.includes(i)?'fx':''].join(' ');
-  return `<td class="${cls}" title="${esc(d)}">${esc(d)}</td>`;
+  const et=entTypeForCol(col.name);
+  return `<td class="${cls}" title="${esc(d)}">${et?entAny(et,d):esc(d)}</td>`;
 }
 
 function colPicker(){
@@ -1236,7 +1377,7 @@ function rvPeople(list){
     <div class="list">${list.map(x=>`
       <div class="li rv-li" data-open="employees:${x.row}" data-q="${esc([x.name,x.client,x.bu,x.loc,x.skill].join(' ').toLowerCase())}">
         <span class="ini" style="background:${hashColor(x.name)}">${esc(initials(x.name))}</span>
-        <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${esc([x.client,x.bu,x.loc,x.skill].filter(Boolean).join(' · '))}</div></div>
+        <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${[['client',x.client],['bu',x.bu],['loc',x.loc],['skill',x.skill]].filter(p=>p[1]).map(p=>ent(p[0],p[1])).join(' · ')}</div></div>
         <div class="rv-vals"><b>${compact(x.revenue)}</b><span>margin ${compact(x.margin)}</span></div></div>`).join('')}</div>`;
 }
 function rvSpocs(list){

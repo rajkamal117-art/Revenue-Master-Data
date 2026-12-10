@@ -1680,3 +1680,22 @@ button.kpi{font:inherit;text-align:left;color:inherit;border:0;cursor:pointer}
 .sub-legend{margin:14px 2px 4px;font-size:12px;color:var(--ink-2,#5b6478)}
 .sub-legend summary{cursor:pointer;font-weight:800}
 .sub-legend p{margin:8px 0;line-height:1.6}
+
+/* v33: Entity 360 — clickable names everywhere */
+a.ent{color:inherit;text-decoration:none;border-bottom:1px dashed rgba(59,95,217,.45);cursor:pointer;transition:color .12s,border-color .12s}
+a.ent:hover,a.ent:focus{color:#3b5fd9;border-bottom-color:#3b5fd9;outline:none}
+.rv-li .s a.ent,.li .s a.ent{border-bottom-color:rgba(59,95,217,.3)}
+a.bu-pill{text-decoration:none}
+.ent-dims{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-bottom:12px}
+.ent-dim{padding:12px 14px;border-radius:14px}
+.ent-dim-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:10px}
+.ent-dim-h b{font-size:13.5px}
+.ent-pills{display:flex;flex-wrap:wrap;gap:7px}
+.ent-sec{margin-bottom:14px;padding:0}
+.ent-sec-h{display:flex;align-items:center;gap:10px;padding:14px 16px 8px}
+.ent-sec-h b{font-size:15px}
+.ent-stages{display:flex;flex-wrap:wrap;gap:7px;padding:0 16px 10px}
+.ent-stages .stc b{margin-left:4px}
+.ent-sec .table-scroll,.roster-group .table-scroll{min-height:0!important}
+.ent-link-btn{border:1px solid rgba(91,140,255,.35);background:rgba(255,255,255,.75);color:#3b5fd9;font:inherit;font-size:12px;font-weight:800;padding:6px 12px;border-radius:10px;cursor:pointer}
+.ent-link-btn:hover{background:#5B8CFF;color:#fff}
