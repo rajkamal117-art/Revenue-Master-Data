@@ -607,7 +607,7 @@ async function showHubAssistant(){
    Source: "All Emp Data" (Status column). Counts use the same rule as the
    dashboard cards: Status = "Active" or "NP".
    ===================================================================== */
-const ROSTER = { status:'active', client:store.get('roster.client','all'), q:'', bu:'' };
+const ROSTER = { status:'active', client:store.get('roster.client','all'), q:'', bu:'', skill:'', view:'people' };
 const ROSTER_STATUS = { active:{label:'Active', title:'Active Resources', match:['active']},
                         np:{label:'Notice period', title:'Notice Period', match:['np']},
                         both:{label:'Active + NP', title:'Active & Notice Period', match:['active','np']} };
@@ -615,6 +615,7 @@ const ROSTER_COLS = [['Employee Name'],['BU'],['Skill'],['Resource Loc','Locatio
 
 async function showRoster(status){
   ROSTER.status = ROSTER_STATUS[status] ? status : 'active';
+  ROSTER.view='people'; ROSTER.bu=''; ROSTER.skill=''; ROSTER.q='';
   $('#pageTitle').textContent = ROSTER_STATUS[ROSTER.status].title;
   loading();
   try{
@@ -648,17 +649,22 @@ function renderRoster(){
   const clients=Object.keys(byClient).sort((a,b)=>byClient[b].length-byClient[a].length||a.localeCompare(b));
   if(ROSTER.client!=='all' && !byClient[ROSTER.client]) ROSTER.client='all';
   const q=ROSTER.q.trim().toLowerCase();
-  const iBU=cols.find(c=>c.name==='BU'), iLoc=cols.find(c=>c.name==='Resource Loc'), iSkill=cols.find(c=>c.name==='Skill');
+  const iBU=cols.find(c=>c.name==='BU'), iSkill=cols.find(c=>c.name==='Skill');
   const buOf=p=>iBU?(String(p.r.d[iBU.i]||'').trim()||'Unassigned'):'';
-  const base=(ROSTER.client==='all'?people:byClient[ROSTER.client]).filter(p=>!q||p.r._s.includes(q));
+  const skillOf=p=>iSkill?(String(p.r.d[iSkill.i]||'').trim()||'Unassigned'):'';
+  const base=(ROSTER.client==='all'?people:byClient[ROSTER.client]).filter(p=>!q||p.r._s.includes(q))
+    .filter(p=>!ROSTER.skill||skillOf(p)===ROSTER.skill);
   if(ROSTER.bu && !base.some(p=>buOf(p)===ROSTER.bu)) ROSTER.bu='';
   const shown=base.filter(p=>!ROSTER.bu||buOf(p)===ROSTER.bu);
   const baseGroups={}; base.forEach(p=>(baseGroups[p.client]=baseGroups[p.client]||[]).push(p));
   const groups={}; shown.forEach(p=>(groups[p.client]=groups[p.client]||[]).push(p));
   const order=clients.filter(c=>groups[c]);
-  const buCounts=list=>{ const m={}; list.forEach(p=>{ const b=buOf(p); if(b) m[b]=(m[b]||0)+1; }); return Object.entries(m).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])); };
-  const distinct=c=>c?new Set(shown.map(p=>String(p.r.d[c.i]||'').trim()).filter(Boolean)).size:0;
-  const iDOJ=cols.find(c=>c.name==='Client DOJ');
+  const countBy=(list,fn)=>{ const o={}; list.forEach(p=>{ const k=fn(p); if(k) o[k]=(o[k]||0)+1; }); return Object.entries(o).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])); };
+  const buCounts=list=>countBy(list,buOf);
+  const nBU=iBU?countBy(shown,buOf).length:0, nSkill=iSkill?countBy(shown,skillOf).length:0;
+  const views={people:1,clients:1,bus:!!iBU,skills:!!iSkill};
+  if(!views[ROSTER.view]) ROSTER.view='people';
+  const V=ROSTER.view;
   const shownCols=cols.filter(c=>!(c.name==='Status' && ROSTER.status!=='both'));
   const cell=(p,c)=>{
     const v=p.r.d[c.i]||'';
@@ -668,46 +674,81 @@ function renderRoster(){
     return `<td>${esc(v)}</td>`;
   };
   const table=list=>`<table class="roster-table"><thead><tr>${shownCols.map(c=>`<th>${esc(c.name==='Resource Loc'?'Location':c.name)}</th>`).join('')}</tr></thead><tbody>${
-    list.sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<tr data-row="${p.r.r}" tabindex="0" title="Open ${esc(p.name)}">${shownCols.map(c=>cell(p,c)).join('')}</tr>`).join('')}</tbody></table>`;
+    list.slice().sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<tr data-row="${p.r.r}" tabindex="0" title="Open ${esc(p.name)}">${shownCols.map(c=>cell(p,c)).join('')}</tr>`).join('')}</tbody></table>`;
+  const mini=list=>list.slice(0,6).map(([k,n])=>`<span class="mini-pill">${esc(k)} <b>${n}</b></span>`).join('')+(list.length>6?`<span class="mini-pill more">+${list.length-6} more</span>`:'');
+
+  // ---- summary views (Clients / BUs / Skills) ----
+  let summary=null;
+  if(V!=='people'){
+    const key = V==='clients'?(p=>p.client):V==='bus'?buOf:skillOf;
+    const label = V==='clients'?'Client':V==='bus'?'Business unit':'Skill';
+    const rows=countBy(shown,key).map(([k,n])=>{ const list=shown.filter(p=>key(p)===k); return {k,n,
+      a:V==='clients'?(iBU?buCounts(list):[]):countBy(list,p=>p.client),
+      b:V==='skills'?(iBU?buCounts(list):[]):(iSkill?countBy(list,skillOf):[])}; });
+    const max=Math.max(1,...rows.map(r=>r.n));
+    const aLabel=V==='clients'?'BU breakdown':'Clients', bLabel=V==='skills'?'Business units':'Skills';
+    summary={label,aLabel,bLabel,rows};
+    summary.html=rows.length?`<div class="clay table-card roster-group fade-in"><div class="table-scroll"><table class="roster-table roster-sum"><thead><tr><th>${label}</th><th class="num">${esc(st.label)} resources</th><th>${aLabel}</th><th>${bLabel}</th></tr></thead><tbody>${
+      rows.map(r=>`<tr data-drill="${esc(r.k)}" tabindex="0" title="Show the people in ${esc(r.k)}"><td><b>${esc(r.k)}</b></td><td class="num"><div class="bar-cell"><span class="bar"><i style="width:${Math.round(r.n/max*100)}%"></i></span><b>${r.n}</b></div></td><td><div class="mini-pills">${mini(r.a)}</div></td><td>${r.b.length} ${V==='skills'?'BU':'skill'}${r.b.length===1?'':'s'}${r.b.length?`<div class="sub">${esc(r.b.slice(0,3).map(x=>x[0]).join(', '))}${r.b.length>3?'…':''}</div>`:''}</td></tr>`).join('')}</tbody></table></div></div>`
+      :emptyState('Nothing to show for the current filters.','user');
+  }
+
+  const stat=(view,label,value,foot,icn)=>`<button type="button" class="rs-card${V===view?' sel':''}" data-roster-view="${view}" ${views[view]?'':'disabled'} aria-pressed="${V===view}">
+      <span class="rs-ico">${ico(icn,'xs')}</span><span class="rs-txt"><span class="rs-label">${label}</span><span class="rs-value">${value}</span><span class="rs-foot">${foot}</span></span></button>`;
+  const filt=[ROSTER.client!=='all'?['client','Client: '+ROSTER.client]:null, ROSTER.bu?['bu','BU: '+ROSTER.bu]:null, ROSTER.skill?['skill','Skill: '+ROSTER.skill]:null].filter(Boolean);
 
   $('#view').innerHTML=`
-    <div class="mod-head fade-in">${ico('user','xl')}<div class="grow"><h2>${esc(st.title)}</h2><p>Status “${esc(st.label)}” in All Emp Data, by client · click a person to update</p></div>
+    <div class="mod-head fade-in">${ico('user','xl')}<div class="grow"><h2>${esc(st.title)}</h2><p>Status “${esc(st.label)}” in All Emp Data · choose a card to change the view</p></div>
       <button class="btn btn-ghost" id="rosterBack">${ico('arrow-left','xs')} Dashboard</button>
       ${sheetBtn(m.sheet)}
       <button class="btn btn-ghost" id="rosterCsv">${ico('doc','xs')} Export</button>
       ${canEdit()?'<button class="btn btn-mint" id="rosterAdd">＋ Add new resource</button>':''}
     </div>
-    <div class="kpis fade-in">
-      <div class="clay kpi"><span class="kpi-label">${esc(st.label)} resources</span><span class="kpi-value">${shown.length}</span><span class="kpi-foot">${ROSTER.client==='all'?'Across all clients':esc(ROSTER.client)}${ROSTER.bu?' · BU '+esc(ROSTER.bu):''}</span></div>
-      <div class="clay kpi"><span class="kpi-label">Clients</span><span class="kpi-value">${order.length}</span><span class="kpi-foot">With ${esc(st.label.toLowerCase())} people</span></div>
-      <div class="clay kpi"><span class="kpi-label">Business units</span><span class="kpi-value">${distinct(iBU)}</span><span class="kpi-foot">Distinct BUs</span></div>
-      ${iLoc?`<div class="clay kpi"><span class="kpi-label">Locations</span><span class="kpi-value">${distinct(iLoc)}</span><span class="kpi-foot">Resource locations</span></div>`:`<div class="clay kpi"><span class="kpi-label">Skills</span><span class="kpi-value">${distinct(iSkill)}</span><span class="kpi-foot">Distinct skills</span></div>`}
+    <div class="roster-stats fade-in">
+      ${stat('people',esc(st.label)+' resources',shown.length,'View people','user')}
+      ${stat('clients','Clients',order.length,'View by client','folder')}
+      ${stat('bus','Business units',nBU,iBU?'View by BU':'No BU column','chart')}
+      ${stat('skills','Skills',nSkill,iSkill?'View by skill':'No Skill column','sliders')}
     </div>
     <div class="toolbar fade-in">
       <div class="segmented">${Object.keys(ROSTER_STATUS).map(k=>`<button data-roster-status="${k}" class="${k===ROSTER.status?'active':''}">${esc(ROSTER_STATUS[k].label)}</button>`).join('')}</div>
       <select class="select" id="rosterClient" aria-label="Client"><option value="all">All clients (${people.length})</option>${clients.map(c=>`<option value="${esc(c)}" ${c===ROSTER.client?'selected':''}>${esc(c)} (${byClient[c].length})</option>`).join('')}</select>
       <label class="search-pill">${ico('search','xs')}<input id="rosterSearch" placeholder="Search name, skill, BU…" value="${esc(ROSTER.q)}"></label>
     </div>
-    <div class="roster-chips fade-in">${ROSTER.bu?`<button class="chip sel bu-clear" data-roster-bu="${esc(ROSTER.bu)}">BU: ${esc(ROSTER.bu)} ✕</button>`:''}<button class="chip ${ROSTER.client==='all'&&!ROSTER.bu?'sel':''}" data-roster-client="all">All clients · ${people.length}</button>${clients.map(c=>`<button class="chip ${c===ROSTER.client?'sel':''}" data-roster-client="${esc(c)}">${esc(c)} · ${byClient[c].length}</button>`).join('')}</div>
-    ${order.length?order.map(c=>`
+    <div class="roster-chips fade-in">${filt.length?filt.map(([k,t])=>`<button class="chip sel" data-roster-clear="${k}" title="Remove this filter">${esc(t)} ✕</button>`).join(''):''}${V==='people'||V==='clients'?`<button class="chip ${ROSTER.client==='all'&&!filt.length?'sel':''}" data-roster-client="all">All clients · ${people.length}</button>${clients.map(c=>`<button class="chip ${c===ROSTER.client?'sel':''}" data-roster-client="${esc(c)}">${esc(c)} · ${byClient[c].length}</button>`).join('')}`:''}</div>
+    ${V!=='people'?summary.html:order.length?order.map(c=>`
       <div class="clay table-card roster-group fade-in">
         <div class="roster-gh"><span class="clay-ico md ic-folder">${icon('folder')}</span><div class="roster-gt"><b>${esc(c)}</b><div class="sub">${groups[c].length} ${esc(st.label.toLowerCase())} resource${groups[c].length===1?'':'s'}${ROSTER.bu?' in '+esc(ROSTER.bu):''}</div></div>
           ${iBU?`<div class="roster-bus" aria-label="${esc(c)} headcount by BU">${buCounts(baseGroups[c]||[]).map(([b,n])=>`<button type="button" class="bu-pill${ROSTER.bu===b?' sel':''}" data-roster-bu="${esc(b)}" title="${ROSTER.bu===b?'Show all BUs':'Show only '+esc(b)}"><span>${esc(b)}</span><b>${n}</b></button>`).join('')}</div>`:''}</div>
         <div class="table-scroll">${table(groups[c])}</div>
-      </div>`).join(''):emptyState(q?'No one matches your search.':`No ${st.label.toLowerCase()} resources${ROSTER.client==='all'?'':' for '+ROSTER.client}.`,'user')}`;
+      </div>`).join(''):emptyState(q?'No one matches your search.':`No ${st.label.toLowerCase()} resources for the current filters.`,'user')}`;
 
-  const setClient=c=>{ ROSTER.client=c; ROSTER.bu=''; store.set('roster.client',c); renderRoster(); };
+  const setClient=c=>{ ROSTER.client=c; ROSTER.bu=''; ROSTER.skill=''; store.set('roster.client',c); renderRoster(); };
+  $('#view').querySelectorAll('[data-roster-view]').forEach(b=>b.onclick=()=>{ ROSTER.view=b.dataset.rosterView; renderRoster(); });
   $('#view').querySelectorAll('[data-roster-bu]').forEach(b=>b.onclick=()=>{ ROSTER.bu = ROSTER.bu===b.dataset.rosterBu ? '' : b.dataset.rosterBu; renderRoster(); });
+  $('#view').querySelectorAll('[data-roster-clear]').forEach(b=>b.onclick=()=>{ const k=b.dataset.rosterClear; if(k==='client'){ ROSTER.client='all'; store.set('roster.client','all'); } else ROSTER[k]=''; renderRoster(); });
   $('#rosterClient').onchange=e=>setClient(e.target.value);
   $('#view').querySelectorAll('[data-roster-client]').forEach(b=>b.onclick=()=>setClient(b.dataset.rosterClient));
   $('#view').querySelectorAll('[data-roster-status]').forEach(b=>b.onclick=()=>{ S.route={name:'roster',status:b.dataset.rosterStatus}; ROSTER.status=b.dataset.rosterStatus; $('#pageTitle').textContent=ROSTER_STATUS[ROSTER.status].title; renderRoster(); });
   $('#rosterSearch').oninput=e=>{ ROSTER.q=e.target.value; renderRoster(); const el=$('#rosterSearch'); el.focus(); el.setSelectionRange(el.value.length,el.value.length); };
   $('#rosterBack').onclick=()=>go({name:'dashboard'});
   if($('#rosterAdd')) $('#rosterAdd').onclick=()=>openRecord('employees',null);
+  $('#view').querySelectorAll('tr[data-drill]').forEach(tr=>{
+    const drill=()=>{ const k=tr.dataset.drill;
+      if(V==='clients'){ ROSTER.client=k; store.set('roster.client',k); }
+      else if(V==='bus') ROSTER.bu=k; else ROSTER.skill=k;
+      ROSTER.view='people'; renderRoster(); };
+    tr.onclick=drill; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); drill(); } };
+  });
   $('#rosterCsv').onclick=()=>{
+    const tag=`${ROSTER.status}-${V==='people'?'resources':V==='bus'?'by-BU':V==='skills'?'by-skill':'by-client'}${ROSTER.client==='all'?'':'-'+ROSTER.client.replace(/[^\w]+/g,'_')}`;
+    if(V!=='people'){
+      downloadCSV([summary.label,st.label+' resources',summary.aLabel,summary.bLabel], summary.rows.map(r=>[r.k,r.n,r.a.map(x=>x[0]+' ('+x[1]+')').join('; '),r.b.map(x=>x[0]+' ('+x[1]+')').join('; ')]), `Revenue-Hub-${tag}.csv`);
+      return;
+    }
     const hdr=['Client'].concat(shownCols.map(c=>c.name==='Resource Loc'?'Location':c.name));
     const rows=order.flatMap(c=>groups[c].map(p=>[p.client].concat(shownCols.map(col=>p.r.d[col.i]||''))));
-    downloadCSV(hdr, rows, `Revenue-Hub-${ROSTER.status}-resources${ROSTER.client==='all'?'':'-'+ROSTER.client.replace(/[^\w]+/g,'_')}.csv`);
+    downloadCSV(hdr, rows, `Revenue-Hub-${tag}.csv`);
   };
   $('#view').querySelectorAll('tr[data-row]').forEach(tr=>{
     const open=()=>openRecord('employees',Number(tr.dataset.row));

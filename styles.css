@@ -1554,6 +1554,30 @@ a.btn-sheet{text-decoration:none;display:inline-flex;align-items:center;gap:6px;
 .roster-table td .sub{font-size:11.5px;opacity:.7;margin-top:2px}
 .roster-group .table-scroll{min-height:0;max-height:none}
 .roster-gt{flex:0 0 auto;min-width:150px}
+/* v30: compact, clickable stat cards */
+.roster-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}
+.rs-card{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.7);background:rgba(255,255,255,.62);box-shadow:0 2px 8px rgba(40,60,110,.06);font:inherit;text-align:left;cursor:pointer;color:inherit;transition:transform .15s,box-shadow .15s,border-color .15s}
+.rs-card:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 6px 16px rgba(40,60,110,.10)}
+.rs-card:focus-visible{outline:2px solid #5B8CFF;outline-offset:2px}
+.rs-card.sel{border-color:#5B8CFF;box-shadow:0 0 0 2px rgba(91,140,255,.25),0 6px 16px rgba(91,140,255,.15);background:rgba(255,255,255,.85)}
+.rs-card:disabled{opacity:.55;cursor:default}
+.rs-ico{flex:0 0 auto}
+.rs-txt{display:flex;flex-direction:column;min-width:0}
+.rs-label{font-size:11px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;color:var(--ink-2,#5b6478);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs-value{font-size:22px;font-weight:900;line-height:1.15;letter-spacing:-.4px}
+.rs-foot{font-size:11px;font-weight:700;color:#5B8CFF}
+.rs-card.sel .rs-foot{color:#3b5fd9}
+@media(max-width:900px){.roster-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* summary tables */
+.roster-sum th.num,.roster-sum td.num{width:220px}
+.bar-cell{display:flex;align-items:center;gap:10px}
+.bar-cell .bar{flex:1;height:8px;border-radius:99px;background:rgba(91,140,255,.12);overflow:hidden}
+.bar-cell .bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#7aa2ff,#5B8CFF)}
+.bar-cell b{min-width:28px;text-align:right}
+.mini-pills{display:flex;flex-wrap:wrap;gap:6px}
+.mini-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 9px;border-radius:99px;background:rgba(255,255,255,.65);border:1px solid rgba(91,140,255,.15);font-size:11.5px;font-weight:700;white-space:nowrap}
+.mini-pill b{padding:1px 7px;border-radius:99px;background:rgba(91,140,255,.14);color:#3b5fd9;font-size:11px}
+.mini-pill.more{padding-right:9px;color:var(--ink-2,#5b6478)}
 .roster-bus{flex:1;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .bu-pill{display:inline-flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:99px;border:1px solid rgba(91,140,255,.18);background:rgba(255,255,255,.6);font:inherit;font-size:12px;font-weight:700;color:var(--ink-2,#5b6478);cursor:pointer;transition:transform .15s,box-shadow .15s}
 .bu-pill b{min-width:24px;padding:2px 8px;border-radius:99px;background:rgba(91,140,255,.14);color:#3b5fd9;font-size:12px;text-align:center}
