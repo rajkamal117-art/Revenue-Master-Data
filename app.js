@@ -607,7 +607,7 @@ async function showHubAssistant(){
    Source: "All Emp Data" (Status column). Counts use the same rule as the
    dashboard cards: Status = "Active" or "NP".
    ===================================================================== */
-const ROSTER = { status:'active', client:store.get('roster.client','all'), q:'' };
+const ROSTER = { status:'active', client:store.get('roster.client','all'), q:'', bu:'' };
 const ROSTER_STATUS = { active:{label:'Active', title:'Active Resources', match:['active']},
                         np:{label:'Notice period', title:'Notice Period', match:['np']},
                         both:{label:'Active + NP', title:'Active & Notice Period', match:['active','np']} };
@@ -648,10 +648,15 @@ function renderRoster(){
   const clients=Object.keys(byClient).sort((a,b)=>byClient[b].length-byClient[a].length||a.localeCompare(b));
   if(ROSTER.client!=='all' && !byClient[ROSTER.client]) ROSTER.client='all';
   const q=ROSTER.q.trim().toLowerCase();
-  const shown=(ROSTER.client==='all'?people:byClient[ROSTER.client]).filter(p=>!q||p.r._s.includes(q));
+  const iBU=cols.find(c=>c.name==='BU'), iLoc=cols.find(c=>c.name==='Resource Loc'), iSkill=cols.find(c=>c.name==='Skill');
+  const buOf=p=>iBU?(String(p.r.d[iBU.i]||'').trim()||'Unassigned'):'';
+  const base=(ROSTER.client==='all'?people:byClient[ROSTER.client]).filter(p=>!q||p.r._s.includes(q));
+  if(ROSTER.bu && !base.some(p=>buOf(p)===ROSTER.bu)) ROSTER.bu='';
+  const shown=base.filter(p=>!ROSTER.bu||buOf(p)===ROSTER.bu);
+  const baseGroups={}; base.forEach(p=>(baseGroups[p.client]=baseGroups[p.client]||[]).push(p));
   const groups={}; shown.forEach(p=>(groups[p.client]=groups[p.client]||[]).push(p));
   const order=clients.filter(c=>groups[c]);
-  const iBU=cols.find(c=>c.name==='BU'), iLoc=cols.find(c=>c.name==='Resource Loc'), iSkill=cols.find(c=>c.name==='Skill');
+  const buCounts=list=>{ const m={}; list.forEach(p=>{ const b=buOf(p); if(b) m[b]=(m[b]||0)+1; }); return Object.entries(m).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])); };
   const distinct=c=>c?new Set(shown.map(p=>String(p.r.d[c.i]||'').trim()).filter(Boolean)).size:0;
   const iDOJ=cols.find(c=>c.name==='Client DOJ');
   const shownCols=cols.filter(c=>!(c.name==='Status' && ROSTER.status!=='both'));
@@ -673,7 +678,7 @@ function renderRoster(){
       ${canEdit()?'<button class="btn btn-mint" id="rosterAdd">＋ Add new resource</button>':''}
     </div>
     <div class="kpis fade-in">
-      <div class="clay kpi"><span class="kpi-label">${esc(st.label)} resources</span><span class="kpi-value">${shown.length}</span><span class="kpi-foot">${ROSTER.client==='all'?'Across all clients':esc(ROSTER.client)}</span></div>
+      <div class="clay kpi"><span class="kpi-label">${esc(st.label)} resources</span><span class="kpi-value">${shown.length}</span><span class="kpi-foot">${ROSTER.client==='all'?'Across all clients':esc(ROSTER.client)}${ROSTER.bu?' · BU '+esc(ROSTER.bu):''}</span></div>
       <div class="clay kpi"><span class="kpi-label">Clients</span><span class="kpi-value">${order.length}</span><span class="kpi-foot">With ${esc(st.label.toLowerCase())} people</span></div>
       <div class="clay kpi"><span class="kpi-label">Business units</span><span class="kpi-value">${distinct(iBU)}</span><span class="kpi-foot">Distinct BUs</span></div>
       ${iLoc?`<div class="clay kpi"><span class="kpi-label">Locations</span><span class="kpi-value">${distinct(iLoc)}</span><span class="kpi-foot">Resource locations</span></div>`:`<div class="clay kpi"><span class="kpi-label">Skills</span><span class="kpi-value">${distinct(iSkill)}</span><span class="kpi-foot">Distinct skills</span></div>`}
@@ -683,14 +688,16 @@ function renderRoster(){
       <select class="select" id="rosterClient" aria-label="Client"><option value="all">All clients (${people.length})</option>${clients.map(c=>`<option value="${esc(c)}" ${c===ROSTER.client?'selected':''}>${esc(c)} (${byClient[c].length})</option>`).join('')}</select>
       <label class="search-pill">${ico('search','xs')}<input id="rosterSearch" placeholder="Search name, skill, BU…" value="${esc(ROSTER.q)}"></label>
     </div>
-    <div class="roster-chips fade-in"><button class="chip ${ROSTER.client==='all'?'sel':''}" data-roster-client="all">All clients · ${people.length}</button>${clients.map(c=>`<button class="chip ${c===ROSTER.client?'sel':''}" data-roster-client="${esc(c)}">${esc(c)} · ${byClient[c].length}</button>`).join('')}</div>
+    <div class="roster-chips fade-in">${ROSTER.bu?`<button class="chip sel bu-clear" data-roster-bu="${esc(ROSTER.bu)}">BU: ${esc(ROSTER.bu)} ✕</button>`:''}<button class="chip ${ROSTER.client==='all'&&!ROSTER.bu?'sel':''}" data-roster-client="all">All clients · ${people.length}</button>${clients.map(c=>`<button class="chip ${c===ROSTER.client?'sel':''}" data-roster-client="${esc(c)}">${esc(c)} · ${byClient[c].length}</button>`).join('')}</div>
     ${order.length?order.map(c=>`
       <div class="clay table-card roster-group fade-in">
-        <div class="roster-gh"><span class="clay-ico md ic-folder">${icon('folder')}</span><div class="grow"><b>${esc(c)}</b><div class="sub">${groups[c].length} ${esc(st.label.toLowerCase())} resource${groups[c].length===1?'':'s'}</div></div></div>
+        <div class="roster-gh"><span class="clay-ico md ic-folder">${icon('folder')}</span><div class="roster-gt"><b>${esc(c)}</b><div class="sub">${groups[c].length} ${esc(st.label.toLowerCase())} resource${groups[c].length===1?'':'s'}${ROSTER.bu?' in '+esc(ROSTER.bu):''}</div></div>
+          ${iBU?`<div class="roster-bus" aria-label="${esc(c)} headcount by BU">${buCounts(baseGroups[c]||[]).map(([b,n])=>`<button type="button" class="bu-pill${ROSTER.bu===b?' sel':''}" data-roster-bu="${esc(b)}" title="${ROSTER.bu===b?'Show all BUs':'Show only '+esc(b)}"><span>${esc(b)}</span><b>${n}</b></button>`).join('')}</div>`:''}</div>
         <div class="table-scroll">${table(groups[c])}</div>
       </div>`).join(''):emptyState(q?'No one matches your search.':`No ${st.label.toLowerCase()} resources${ROSTER.client==='all'?'':' for '+ROSTER.client}.`,'user')}`;
 
-  const setClient=c=>{ ROSTER.client=c; store.set('roster.client',c); renderRoster(); };
+  const setClient=c=>{ ROSTER.client=c; ROSTER.bu=''; store.set('roster.client',c); renderRoster(); };
+  $('#view').querySelectorAll('[data-roster-bu]').forEach(b=>b.onclick=()=>{ ROSTER.bu = ROSTER.bu===b.dataset.rosterBu ? '' : b.dataset.rosterBu; renderRoster(); });
   $('#rosterClient').onchange=e=>setClient(e.target.value);
   $('#view').querySelectorAll('[data-roster-client]').forEach(b=>b.onclick=()=>setClient(b.dataset.rosterClient));
   $('#view').querySelectorAll('[data-roster-status]').forEach(b=>b.onclick=()=>{ S.route={name:'roster',status:b.dataset.rosterStatus}; ROSTER.status=b.dataset.rosterStatus; $('#pageTitle').textContent=ROSTER_STATUS[ROSTER.status].title; renderRoster(); });
