@@ -212,6 +212,7 @@ function go(route){
   if(['revenue','resources','skills','spocs'].includes(route.name)) return showAnalytics(route.name);
   if(route.name==='monthlyClosures') return showMonthlyClosures();
   if(route.name==='clients') return showClients();
+  if(route.name==='roster') return showRoster(route.status);
   if(route.name==='module'){ if(!route.q) delete S.data[route.key]; return showModule(route.key, route.q, route.openRow); }
   if(route.name==='audit') return showAudit();
 }
@@ -288,9 +289,7 @@ async function updateDashboardBuChart(client){
 function openDashboardKpi(key){
   if(key==='clients'){ go({name:'clients'}); return; }
   if(key==='all'){ go({name:'module',key:'employees'}); return; }
-  S.rv.sel = {st:[key==='notice'?'NP':'Active']};
-  rvSave();
-  go({name:'resources'});
+  go({name:'roster', status:key==='notice'?'np':'active'});
 }
 
 async function showAnalytics(section){
@@ -601,6 +600,112 @@ async function showHubAssistant(){
  $('#pageTitle').textContent='AI Assistant'; loading();
  $('#view').innerHTML=`<div class="mod-head"><span class="clay-ico xl tone-lavender" data-icon="chat"></span><div class="grow"><h2>Revenue Hub Assistant</h2><p>Search across your saved activities, tasks, meetings, reminders and client intelligence</p></div></div><div class="clay card hub-assistant"><div class="card-h"><h3>Ask about your recorded work</h3><span class="chip t-yellow">Grounded search mode</span></div><p class="sub">This initial assistant searches records stored in Revenue Hub. It does not yet call OpenAI, Gemini or Claude, and it will not invent answers from missing data.</p><form id="hubAskForm"><textarea id="hubQuestion" rows="3" placeholder="Example: What follow-ups are pending for Broadcom?" required></textarea><button class="btn btn-mint" type="submit">Search my Revenue Hub</button></form><div id="hubAnswer" class="hub-answer"></div></div>`;
  $('#hubAskForm').onsubmit=async e=>{e.preventDefault();const q=$('#hubQuestion').value.trim();if(!q)return;$('#hubAnswer').innerHTML='<p>Searching your records…</p>';try{const a=await api('askHubAssistant',q);$('#hubAnswer').innerHTML=`<h3>Response</h3><p>${esc(a.message)}</p>${(a.matches||[]).map(m=>`<div class="review-item"><b>${esc(m.module)} · ${esc(m.record.Title||m.record.Task||m.record['Activity Title']||m.record.Client||'Record')}</b><p>${esc(Object.entries(m.record).filter(([k,v])=>v&&k!=='row').map(([k,v])=>k+': '+v).join(' · '))}</p></div>`).join('')}`;}catch(err){$('#hubAnswer').textContent=err.message||'Search failed.';}};
+}
+
+/* =====================================================================
+   RESOURCE ROSTER — Active / Notice-period people, client-wise
+   Source: "All Emp Data" (Status column). Counts use the same rule as the
+   dashboard cards: Status = "Active" or "NP".
+   ===================================================================== */
+const ROSTER = { status:'active', client:store.get('roster.client','all'), q:'' };
+const ROSTER_STATUS = { active:{label:'Active', title:'Active Resources', match:['active']},
+                        np:{label:'Notice period', title:'Notice Period', match:['np']},
+                        both:{label:'Active + NP', title:'Active & Notice Period', match:['active','np']} };
+const ROSTER_COLS = [['Employee Name'],['BU'],['Skill'],['Resource Loc','Location','BU - Location'],['Client Manager','SPOC'],['Client DOJ'],['Status']];
+
+async function showRoster(status){
+  ROSTER.status = ROSTER_STATUS[status] ? status : 'active';
+  $('#pageTitle').textContent = ROSTER_STATUS[ROSTER.status].title;
+  loading();
+  try{
+    delete S.data.employees;                                   // always read the sheet fresh
+    S.data.employees = prep(await api('getModuleData','employees'));
+    renderRoster();
+  }catch(e){ $('#view').innerHTML = emptyState(e.message||'Unable to load resources','user'); }
+}
+
+function rosterData(){
+  const m=S.data.employees, find=names=>{ for(const n of names){ const i=findColIdx(m,n); if(i>=0) return i; } return -1; };
+  const iSt=find(['Status']), iCl=find(['Client']), iName=m.titleCol>=0?m.titleCol:find(['Employee Name']);
+  const cols=ROSTER_COLS.map(names=>({name:names[0], i:find(names)})).filter(c=>c.i>=0 && c.i!==iCl);
+  const want=ROSTER_STATUS[ROSTER.status].match;
+  const people=m.rows.filter(r=>iSt>=0 && want.includes(String(r.d[iSt]||'').trim().toLowerCase()))
+    .map(r=>({ r, client:String(r.d[iCl]||'').trim()||'Unassigned', name:String(r.d[iName]||'').trim() }));
+  return { m, iSt, iCl, iName, cols, people };
+}
+function findColIdx(m,name){ const n=String(name).trim().toLowerCase(); return m.columns.findIndex(c=>String(c.name).trim().toLowerCase()===n); }
+function tenure(iso){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(iso||'')) return '';
+  const d=new Date(iso+'T00:00:00'), now=new Date(); let mo=(now.getFullYear()-d.getFullYear())*12+(now.getMonth()-d.getMonth()); if(now.getDate()<d.getDate()) mo--;
+  if(mo<0) return 'Starts soon'; if(mo<1) return '< 1 mo'; if(mo<12) return mo+' mo'; const y=Math.floor(mo/12), r=mo%12; return y+' yr'+(r?' '+r+' mo':'');
+}
+
+function renderRoster(){
+  const {m, cols, people, iSt} = rosterData();
+  const st=ROSTER_STATUS[ROSTER.status];
+  if(iSt<0){ $('#view').innerHTML=emptyState('The "Status" column was not found in All Emp Data.','user'); return; }
+  const byClient={}; people.forEach(p=>(byClient[p.client]=byClient[p.client]||[]).push(p));
+  const clients=Object.keys(byClient).sort((a,b)=>byClient[b].length-byClient[a].length||a.localeCompare(b));
+  if(ROSTER.client!=='all' && !byClient[ROSTER.client]) ROSTER.client='all';
+  const q=ROSTER.q.trim().toLowerCase();
+  const shown=(ROSTER.client==='all'?people:byClient[ROSTER.client]).filter(p=>!q||p.r._s.includes(q));
+  const groups={}; shown.forEach(p=>(groups[p.client]=groups[p.client]||[]).push(p));
+  const order=clients.filter(c=>groups[c]);
+  const iBU=cols.find(c=>c.name==='BU'), iLoc=cols.find(c=>c.name==='Resource Loc'), iSkill=cols.find(c=>c.name==='Skill');
+  const distinct=c=>c?new Set(shown.map(p=>String(p.r.d[c.i]||'').trim()).filter(Boolean)).size:0;
+  const iDOJ=cols.find(c=>c.name==='Client DOJ');
+  const shownCols=cols.filter(c=>!(c.name==='Status' && ROSTER.status!=='both'));
+  const cell=(p,c)=>{
+    const v=p.r.d[c.i]||'';
+    if(c.i===cols[0].i && c.name==='Employee Name') return `<td><div class="name-cell"><span class="ini" style="background:${hashColor(v)}">${esc(initials(v))}</span><b>${esc(v)}</b></div></td>`;
+    if(c.name==='Status') return `<td><span class="chip t-${toneFor(v)}">${esc(v)}</span></td>`;
+    if(c.name==='Client DOJ') return `<td>${esc(v)}${tenure(p.r.v[c.i])?`<div class="sub">${tenure(p.r.v[c.i])}</div>`:''}</td>`;
+    return `<td>${esc(v)}</td>`;
+  };
+  const table=list=>`<table class="roster-table"><thead><tr>${shownCols.map(c=>`<th>${esc(c.name==='Resource Loc'?'Location':c.name)}</th>`).join('')}</tr></thead><tbody>${
+    list.sort((a,b)=>a.name.localeCompare(b.name)).map(p=>`<tr data-row="${p.r.r}" tabindex="0" title="Open ${esc(p.name)}">${shownCols.map(c=>cell(p,c)).join('')}</tr>`).join('')}</tbody></table>`;
+
+  $('#view').innerHTML=`
+    <div class="mod-head fade-in">${ico('user','xl')}<div class="grow"><h2>${esc(st.title)}</h2><p>Status “${esc(st.label)}” in All Emp Data, by client · click a person to update</p></div>
+      <button class="btn btn-ghost" id="rosterBack">${ico('arrow-left','xs')} Dashboard</button>
+      ${sheetBtn(m.sheet)}
+      <button class="btn btn-ghost" id="rosterCsv">${ico('doc','xs')} Export</button>
+      ${canEdit()?'<button class="btn btn-mint" id="rosterAdd">＋ Add new resource</button>':''}
+    </div>
+    <div class="kpis fade-in">
+      <div class="clay kpi"><span class="kpi-label">${esc(st.label)} resources</span><span class="kpi-value">${shown.length}</span><span class="kpi-foot">${ROSTER.client==='all'?'Across all clients':esc(ROSTER.client)}</span></div>
+      <div class="clay kpi"><span class="kpi-label">Clients</span><span class="kpi-value">${order.length}</span><span class="kpi-foot">With ${esc(st.label.toLowerCase())} people</span></div>
+      <div class="clay kpi"><span class="kpi-label">Business units</span><span class="kpi-value">${distinct(iBU)}</span><span class="kpi-foot">Distinct BUs</span></div>
+      ${iLoc?`<div class="clay kpi"><span class="kpi-label">Locations</span><span class="kpi-value">${distinct(iLoc)}</span><span class="kpi-foot">Resource locations</span></div>`:`<div class="clay kpi"><span class="kpi-label">Skills</span><span class="kpi-value">${distinct(iSkill)}</span><span class="kpi-foot">Distinct skills</span></div>`}
+    </div>
+    <div class="toolbar fade-in">
+      <div class="segmented">${Object.keys(ROSTER_STATUS).map(k=>`<button data-roster-status="${k}" class="${k===ROSTER.status?'active':''}">${esc(ROSTER_STATUS[k].label)}</button>`).join('')}</div>
+      <select class="select" id="rosterClient" aria-label="Client"><option value="all">All clients (${people.length})</option>${clients.map(c=>`<option value="${esc(c)}" ${c===ROSTER.client?'selected':''}>${esc(c)} (${byClient[c].length})</option>`).join('')}</select>
+      <label class="search-pill">${ico('search','xs')}<input id="rosterSearch" placeholder="Search name, skill, BU…" value="${esc(ROSTER.q)}"></label>
+    </div>
+    <div class="roster-chips fade-in"><button class="chip ${ROSTER.client==='all'?'sel':''}" data-roster-client="all">All clients · ${people.length}</button>${clients.map(c=>`<button class="chip ${c===ROSTER.client?'sel':''}" data-roster-client="${esc(c)}">${esc(c)} · ${byClient[c].length}</button>`).join('')}</div>
+    ${order.length?order.map(c=>`
+      <div class="clay table-card roster-group fade-in">
+        <div class="roster-gh"><span class="clay-ico md ic-folder">${icon('folder')}</span><div class="grow"><b>${esc(c)}</b><div class="sub">${groups[c].length} ${esc(st.label.toLowerCase())} resource${groups[c].length===1?'':'s'}</div></div></div>
+        <div class="table-scroll">${table(groups[c])}</div>
+      </div>`).join(''):emptyState(q?'No one matches your search.':`No ${st.label.toLowerCase()} resources${ROSTER.client==='all'?'':' for '+ROSTER.client}.`,'user')}`;
+
+  const setClient=c=>{ ROSTER.client=c; store.set('roster.client',c); renderRoster(); };
+  $('#rosterClient').onchange=e=>setClient(e.target.value);
+  $('#view').querySelectorAll('[data-roster-client]').forEach(b=>b.onclick=()=>setClient(b.dataset.rosterClient));
+  $('#view').querySelectorAll('[data-roster-status]').forEach(b=>b.onclick=()=>{ S.route={name:'roster',status:b.dataset.rosterStatus}; ROSTER.status=b.dataset.rosterStatus; $('#pageTitle').textContent=ROSTER_STATUS[ROSTER.status].title; renderRoster(); });
+  $('#rosterSearch').oninput=e=>{ ROSTER.q=e.target.value; renderRoster(); const el=$('#rosterSearch'); el.focus(); el.setSelectionRange(el.value.length,el.value.length); };
+  $('#rosterBack').onclick=()=>go({name:'dashboard'});
+  if($('#rosterAdd')) $('#rosterAdd').onclick=()=>openRecord('employees',null);
+  $('#rosterCsv').onclick=()=>{
+    const hdr=['Client'].concat(shownCols.map(c=>c.name==='Resource Loc'?'Location':c.name));
+    const rows=order.flatMap(c=>groups[c].map(p=>[p.client].concat(shownCols.map(col=>p.r.d[col.i]||''))));
+    downloadCSV(hdr, rows, `Revenue-Hub-${ROSTER.status}-resources${ROSTER.client==='all'?'':'-'+ROSTER.client.replace(/[^\w]+/g,'_')}.csv`);
+  };
+  $('#view').querySelectorAll('tr[data-row]').forEach(tr=>{
+    const open=()=>openRecord('employees',Number(tr.dataset.row));
+    tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } };
+  });
 }
 
 /* ---------- Open the matching Google Sheet tab ---------- */
