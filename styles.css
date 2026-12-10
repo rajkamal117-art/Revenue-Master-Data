@@ -1537,3 +1537,7 @@ tr:hover td{background:rgba(91,192,224,.12)!important}
 .hub-assistant textarea{width:100%;min-height:90px;padding:14px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.58);resize:vertical;margin:8px 0 12px}
 .hub-answer{margin-top:18px}.hub-answer .review-item{padding:12px 0;border-top:1px solid var(--line)}
 #hubTable table{min-width:900px}
+
+/* v27: Open in Sheet buttons + Resource Management actions */
+a.btn-sheet{text-decoration:none;display:inline-flex;align-items:center;gap:6px;color:inherit}
+.rv-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
