@@ -477,14 +477,14 @@ async function showModule(key, q, openRow){
    ===================================================================== */
 const RH2 = { activities:[], submissions:null, activityPeriod:'all', activityQuery:'' };
 function dateISO(d){ const x=d||new Date(); return new Date(x.getTime()-x.getTimezoneOffset()*60000).toISOString().slice(0,10); }
-function openSubmission(rec, headers, sheet){
+function openSubmission(rec, headers, sheet, stage){
   if(!rec) return;
   const v=i=>rec.values[i]||'';
   const name=v(headers.findIndex(h=>/candidate name/i.test(h)))||'Submission';
   const client=v(headers.findIndex(h=>/^client$/i.test(h)));
   $('#drawer').innerHTML=`
     <div class="dr-head"><span class="ini" style="width:44px;height:44px;border-radius:14px;font-size:14px;background:${hashColor(name)}">${esc(initials(name))}</span>
-      <div style="min-width:0"><h3>${esc(name)}</h3><p>${esc(client)} · row ${rec.row} in “${esc(sheet)}”</p></div>
+      <div style="min-width:0"><h3>${esc(name)}</h3><p>${esc(client)} · row ${rec.row} in “${esc(sheet)}”</p>${stage?`<span class="stc stg-blue" style="margin-top:6px">Stage: ${esc(stage)}</span>`:''}</div>
       <button class="close-x" id="drClose" aria-label="Close">×</button></div>
     <div class="dr-body"><div class="detail-grid">${headers.map((h,i)=>h?`<div class="detail-f"><span>${esc(h)}</span><b>${esc(v(i))||'—'}</b></div>`:'').join('')}</div></div>
     <div class="dr-foot"><a class="btn btn-ghost btn-sheet" target="_blank" rel="noopener" href="${esc(rowHref(sheet, rec.row))}">${ico('cloud','xs')} Open this row in Sheet</a><span style="flex:1"></span><button class="btn btn-ghost" id="drDone">Close</button></div>`;
@@ -495,7 +495,7 @@ function openSubmission(rec, headers, sheet){
 function showSubmissions(){
   $('#pageTitle').textContent='Submissions';
   loading();
-  api('getSubmissions').then(data=>{
+  return api('getSubmissions').then(data=>{
     RH2.submissions=data;
     if(!data.available){
       $('#view').innerHTML=`<div class="mod-head"><div class="grow"><h2>Submissions</h2><p>Historical candidate submissions and interview feedback</p></div><span class="chip t-yellow">Data tab not found</span></div><div class="clay card"><h3>Google Sheet setup required</h3><p>The backend could not find <b>${esc(data.sheet)}</b>. Add the historical master data tab to the Google Spreadsheet connected to Revenue Hub, then refresh this page.</p></div>`;
@@ -504,37 +504,142 @@ function showSubmissions(){
     renderSubmissions();
   }).catch(e=>{$('#view').innerHTML=emptyState(e.message||'Unable to load submissions','doc');});
 }
+/* =====================================================================
+   SUBMISSIONS — status by client & requirement, sortable by date
+   Stage rules map the free-text "C- Status" column into clear stages.
+   To change a mapping, edit SUB_STAGES (first matching rule wins).
+   ===================================================================== */
+const SUB_STAGES = [
+  { key:'none',     label:'Not updated',          tone:'gray',     test:s=>!s },
+  { key:'process',  label:'Interview in process', tone:'blue',     test:s=>/resch|\bresh\b/.test(s) },
+  { key:'dropped',  label:'Dropped / No show',    tone:'gray',     test:s=>/drop|no show|not available|not interested|no response|other offer|got offer|dropout|cancel|duplicate/.test(s) },
+  { key:'onboarded',label:'Onboarded',            tone:'mint',     test:s=>/^onb|onboard/.test(s) },
+  { key:'selected', label:'Selected',             tone:'mint',     test:s=>/select/.test(s) },
+  { key:'fbp',      label:'Feedback pending',     tone:'yellow',   test:s=>/fbp|fb pending|feedback pending/.test(s) },
+  { key:'rejected', label:'Rejected',             tone:'pink',     test:s=>/\brej|reject|poor|too less|need only/.test(s) },
+  { key:'hold',     label:'On hold / Closed',     tone:'lavender', test:s=>/hold|closed|position/.test(s) },
+  { key:'process',  label:'Interview in process', tone:'blue',     test:s=>/sch|shortlist|waiting|done/.test(s) },
+  { key:'other',    label:'Other',                tone:'gray',     test:()=>true }
+];
+const SUB_STAGE_ORDER = ['fbp','process','selected','onboarded','rejected','dropped','hold','none','other'];
+const SUB_STAGE_INFO = {}; SUB_STAGES.forEach(r=>{ if(!SUB_STAGE_INFO[r.key]) SUB_STAGE_INFO[r.key]={label:r.label,tone:r.tone}; });
+function subStage(raw){ const s=String(raw||'').trim().toLowerCase(); return SUB_STAGES.find(r=>r.test(s)).key; }
+function reqState(raw){
+  const s=String(raw||'').trim().toLowerCase();
+  if(!s) return 'Not set';
+  if(/^active$/.test(s)) return 'Active';
+  if(/hold/.test(s)) return 'On hold';
+  if(/^onb|onboard/.test(s)) return 'Onboarded';
+  if(/complete/.test(s)) return 'Completed';
+  if(/inactive/.test(s)) return 'Inactive';
+  if(/closed/.test(s)) return 'Closed';
+  return String(raw).trim();
+}
+const REQ_TONE = { 'Active':'mint','On hold':'yellow','Onboarded':'blue','Completed':'lavender','Closed':'gray','Inactive':'gray','Not set':'gray' };
+const MON3 = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+function subDate(v){
+  const t=String(v||'').trim(); if(!t) return 0;
+  let m=/^(\d{1,2})[-\s/]([A-Za-z]{3})[A-Za-z]*[-\s/](\d{2,4})$/.exec(t);
+  if(m&&MON3[m[2].toLowerCase()]!==undefined){ let y=+m[3]; if(y<100) y+=2000; return new Date(y,MON3[m[2].toLowerCase()],+m[1]).getTime(); }
+  m=/^(\d{4})-(\d{2})-(\d{2})/.exec(t); if(m) return new Date(+m[1],+m[2]-1,+m[3]).getTime();
+  m=/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/.exec(t); if(m){ let y=+m[3]; if(y<100) y+=2000; return new Date(y,+m[2]-1,+m[1]).getTime(); }
+  const p=Date.parse(t); return isNaN(p)?0:p;
+}
+const SUBV = { view:store.get('subs.view','list'), sort:store.get('subs.sort','new'), client:'', req:'', reqStatus:store.get('subs.reqStatus',''), stage:'', period:'', q:'' };
+
 function renderSubmissions(){
-  const d=RH2.submissions||{headers:[],rows:[]}, headers=d.headers||[], rows=d.rows||[];
-  const clientIx=headers.findIndex(h=>/^client$/i.test(h)), candIx=headers.findIndex(h=>/candidate name/i.test(h));
-  const clients=[...new Set(rows.map(r=>clientIx>=0?r.values[clientIx]:'').filter(Boolean))].sort();
+  const d=RH2.submissions||{headers:[],rows:[]}, H=d.headers||[], raw=d.rows||[];
+  const ix=re=>H.findIndex(h=>re.test(String(h).trim()));
+  const I={ client:ix(/^client$/i), req:ix(/^requirement$/i), cand:ix(/candidate name/i), date:ix(/date of sub/i), status:ix(/^c-?\s*status$/i),
+            rstat:ix(/^req status$/i), spoc:ix(/^spoc$/i), open:ix(/^req open$/i), loc:ix(/^location$/i), l1:ix(/^l1$/i), l2:ix(/^l2$/i), l3:ix(/^l3$/i), scr:ix(/^screening$/i) };
+  const val=(r,k)=>I[k]>=0?String(r.values[I[k]]||'').trim():'';
+  const rows=raw.map(r=>({ r, client:val(r,'client')||'Unassigned', req:val(r,'req')||'(no requirement)', cand:val(r,'cand'), date:val(r,'date'), t:subDate(val(r,'date')),
+    status:val(r,'status'), stage:subStage(val(r,'status')), rstat:reqState(val(r,'rstat')), spoc:val(r,'spoc'), open:val(r,'open'), text:r.values.join(' ').toLowerCase() }));
+
+  // requirements: client|requirement, status from the most recent submission
+  const reqs={};
+  rows.forEach(x=>{ const k=x.client+'|'+x.req; const g=reqs[k]=reqs[k]||{key:k,client:x.client,req:x.req,rows:[],last:0,first:Infinity,rstat:'Not set',open:'',spoc:''};
+    g.rows.push(x); if(x.t>=g.last){ g.last=x.t; g.rstat=x.rstat; g.spoc=x.spoc||g.spoc; g.open=x.open||g.open; } if(x.t&&x.t<g.first) g.first=x.t; });
+  const clients=[...new Set(rows.map(x=>x.client))].sort((a,b)=>rows.filter(x=>x.client===b).length-rows.filter(x=>x.client===a).length);
+  if(SUBV.client && !clients.includes(SUBV.client)) SUBV.client='';
+  const reqList=Object.values(reqs).filter(g=>!SUBV.client||g.client===SUBV.client).sort((a,b)=>b.last-a.last);
+  if(SUBV.req && !reqs[SUBV.req]) SUBV.req='';
+  const now=Date.now(), DAY=864e5;
+  const periodOk=x=>!SUBV.period||(SUBV.period==='year'?new Date(x.t).getFullYear()===new Date().getFullYear():x.t>=now-Number(SUBV.period)*DAY);
+  // scope = everything the filters select except the stage card
+  const scope=rows.filter(x=>(!SUBV.client||x.client===SUBV.client)&&(!SUBV.req||x.client+'|'+x.req===SUBV.req)&&(!SUBV.reqStatus||reqs[x.client+'|'+x.req].rstat===SUBV.reqStatus)&&periodOk(x)&&(!SUBV.q||x.text.includes(SUBV.q.toLowerCase())));
+  const list=scope.filter(x=>!SUBV.stage||x.stage===SUBV.stage).sort((a,b)=>SUBV.sort==='old'?(a.t-b.t):(b.t-a.t));
+  const count=(arr,k)=>arr.filter(x=>x.stage===k).length;
+  const fmtD=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—';
+  const stageChip=x=>`<span class="stc stg-${SUB_STAGE_INFO[x.stage].tone}">${esc(SUB_STAGE_INFO[x.stage].label)}</span>`;
+  const reqChip=st=>`<span class="stc stg-${REQ_TONE[st]||'gray'}">${esc(st)}</span>`;
+  const rStatuses=[...new Set(Object.values(reqs).map(g=>g.rstat))].sort((a,b)=>(a==='Active'?-1:b==='Active'?1:a.localeCompare(b)));
+  const selReq=SUBV.req?reqs[SUBV.req]:null;
+  const scopeReqs=[...new Set(scope.map(x=>x.client+'|'+x.req))];
+  const activeReqs=scopeReqs.filter(k=>reqs[k].rstat==='Active').length;
+
+  // ---- context line (client / requirement summary) ----
+  const ctx = selReq
+    ? `<div class="sub-ctx clay fade-in"><div><span class="sub-ctx-k">Requirement</span><b>${esc(selReq.req)}</b> · ${esc(selReq.client)} ${reqChip(selReq.rstat)}</div>
+        <div class="sub-ctx-meta"><span>Opened <b>${esc(selReq.open||'—')}</b></span><span>Last submission <b>${fmtD(selReq.last)}</b></span><span>SPOC <b>${esc(selReq.spoc||'—')}</b></span><span><b>${selReq.rows.length}</b> profiles submitted</span></div></div>`
+    : SUBV.client
+    ? `<div class="sub-ctx clay fade-in"><div><span class="sub-ctx-k">Client</span><b>${esc(SUBV.client)}</b></div>
+        <div class="sub-ctx-meta"><span><b>${scopeReqs.length}</b> requirement${scopeReqs.length===1?'':'s'}</span><span><b>${activeReqs}</b> active</span><span><b>${scope.length}</b> submissions</span><span>Latest <b>${fmtD(Math.max(0,...scope.map(x=>x.t)))}</b></span></div></div>`
+    : '';
+
+  const stageCards=['all'].concat(SUB_STAGE_ORDER).filter(k=>k==='all'||count(scope,k)||['fbp','process','selected','onboarded','rejected'].includes(k)).map(k=>{
+    const n=k==='all'?scope.length:count(scope,k), info=k==='all'?{label:'All submissions',tone:'blue'}:SUB_STAGE_INFO[k];
+    const on=(k==='all'&&!SUBV.stage)||SUBV.stage===k;
+    return `<button type="button" class="stg-card stg-${info.tone}${on?' sel':''}" data-sub-stage="${k}"><span class="stg-label">${esc(info.label)}</span><span class="stg-value">${n}</span>${k!=='all'&&scope.length?`<span class="stg-pct">${Math.round(n/scope.length*100)}%</span>`:''}</button>`;
+  }).join('');
+
+  // ---- requirement summary table ----
+  const reqRows=scopeReqs.map(k=>{ const g=reqs[k], sc=scope.filter(x=>x.client+'|'+x.req===k); return {g,sc,last:Math.max(0,...sc.map(x=>x.t))}; })
+    .sort((a,b)=>SUBV.sort==='old'?a.last-b.last:b.last-a.last);
+  const reqTable=reqRows.length?`<table class="roster-table sub-req"><thead><tr><th>Requirement</th><th>Client</th><th>Req status</th><th>Last submission</th><th class="num">Profiles</th><th class="num">FBP</th><th class="num">In process</th><th class="num">Selected</th><th class="num">Onboarded</th><th class="num">Rejected</th><th class="num">Dropped</th></tr></thead><tbody>${
+    reqRows.map(({g,sc,last})=>`<tr class="click-row" tabindex="0" data-sub-req="${esc(g.key)}" title="Show the profiles for ${esc(g.req)}"><td><b>${esc(g.req)}</b><div class="sub">${esc(g.spoc||'')}</div></td><td>${esc(g.client)}</td><td>${reqChip(g.rstat)}</td><td>${fmtD(last)}</td><td class="num"><b>${sc.length}</b></td>${['fbp','process','selected','onboarded','rejected','dropped'].map(k=>{const n=count(sc,k);return `<td class="num">${n?`<span class="num-pill stg-${SUB_STAGE_INFO[k].tone}">${n}</span>`:'<span class="sub">–</span>'}</td>`;}).join('')}</tr>`).join('')}</tbody></table>`:emptyState('No requirements match these filters','search');
+
+  // ---- submissions list ----
+  const listTable=list.length?`<table class="roster-table"><thead><tr><th>Date of sub</th><th>Candidate</th><th>Client</th><th>Requirement</th><th>Stage</th><th>Latest status (sheet)</th><th>Req status</th></tr></thead><tbody>${
+    list.slice(0,500).map(x=>`<tr class="click-row" tabindex="0" data-sub-row="${x.r.row}" title="Open ${esc(x.cand)}"><td>${fmtD(x.t)}</td><td><b>${esc(x.cand||'—')}</b></td><td>${esc(x.client)}</td><td>${esc(x.req)}</td><td>${stageChip(x)}</td><td>${esc(x.status||'—')}</td><td>${reqChip(reqs[x.client+'|'+x.req].rstat)}</td></tr>`).join('')}</tbody></table>${list.length>500?`<div class="sub" style="padding:12px">Showing the first 500 of ${list.length}. Narrow the filters to see the rest.</div>`:''}`:emptyState('No submissions match these filters','search');
+
+  const sel=(id,label,opts)=>`<label class="sub-f${id==='subReq'?' sub-f-wide':''}"><span>${label}</span><select class="select" id="${id}">${opts}</select></label>`;
   $('#view').innerHTML=`
-    <div class="mod-head fade-in"><span class="clay-ico xl tone-blue" data-icon="doc"></span><div class="grow"><h2>Submissions & Feedback Tracker</h2><p>Historical candidate submissions · Source: ${esc(d.sheet||'Submissions - Master Data')}</p></div>${sheetBtn(d.sheet||'Submissions - Master Data')}<button class="btn btn-ghost" id="subRefresh">↻ Refresh</button><button class="btn btn-ghost" id="subExport">↓ Export CSV</button></div>
-    <div class="kpis"><div class="clay kpi kpi-click" role="button" tabindex="0" data-sub-kpi="all"><span class="kpi-label">Total submissions</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">Historical records loaded</span></div><div class="clay kpi kpi-click" role="button" tabindex="0" data-sub-kpi="clients"><span class="kpi-label">Clients</span><span class="kpi-value">${clients.length}</span><span class="kpi-foot">View submissions by client</span></div><div class="clay kpi kpi-click" role="button" tabindex="0" data-sub-kpi="candidates"><span class="kpi-label">Candidates</span><span class="kpi-value">${new Set(rows.map(r=>candIx>=0?r.values[candIx]:'').filter(Boolean)).size}</span><span class="kpi-foot">Distinct candidate names</span></div></div>
-    <div class="toolbar"><label class="search-pill">⌕ <input id="subSearch" placeholder="Search candidate, requirement, SPOC…"></label><select class="select" id="subClient"><option value="">All clients</option>${clients.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span class="sub">${rows.length} records</span></div>
-    <div class="clay table-card"><div class="table-scroll" id="subTable"></div></div>`;
-  let byClient=false;
-  const paint=()=>{
-    const q=($('#subSearch')?.value||'').toLowerCase(), client=$('#subClient')?.value||'';
-    const filtered=rows.filter(r=>(!client||r.values[clientIx]===client)&&(!q||r.values.join(' ').toLowerCase().includes(q)));
-    if(byClient){
-      const m={}; filtered.forEach(r=>{ const c=(clientIx>=0?r.values[clientIx]:'')||'Unassigned'; const g=m[c]=m[c]||{n:0,cand:new Set()}; g.n++; if(candIx>=0&&r.values[candIx]) g.cand.add(r.values[candIx]); });
-      const list=Object.entries(m).sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])), max=Math.max(1,...list.map(x=>x[1].n));
-      $('#subTable').innerHTML=list.length?`<table class="roster-sum"><thead><tr><th>Client</th><th class="num">Submissions</th><th>Candidates</th></tr></thead><tbody>${list.map(([c,g])=>`<tr class="click-row" tabindex="0" data-sub-client="${esc(c)}" title="Show ${esc(c)} submissions"><td><b>${esc(c)}</b></td><td class="num"><div class="bar-cell"><span class="bar"><i style="width:${Math.round(g.n/max*100)}%"></i></span><b>${g.n}</b></div></td><td>${g.cand.size}</td></tr>`).join('')}</tbody></table>`:emptyState('No matching submissions','search');
-      $('#subTable').querySelectorAll('[data-sub-client]').forEach(tr=>tr.onclick=()=>{ byClient=false; $('#subClient').value=tr.dataset.subClient; paint(); });
-      return;
-    }
-    $('#subTable').innerHTML=filtered.length?`<table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${filtered.slice(0,500).map(r=>`<tr class="click-row" tabindex="0" data-sub-row="${r.row}" title="Open this submission">${r.values.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table><div class="sub" style="padding:12px">Showing ${Math.min(filtered.length,500)} of ${filtered.length} matching records.</div>`:emptyState('No matching submissions','search');
-    $('#subTable').querySelectorAll('[data-sub-row]').forEach(tr=>{ const open=()=>openSubmission(rows.find(r=>String(r.row)===tr.dataset.subRow), headers, d.sheet); tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } }; });
+    <div class="mod-head fade-in"><span class="clay-ico xl tone-blue" data-icon="doc"></span><div class="grow"><h2>Submissions & Feedback Tracker</h2><p>${rows.length} profiles · ${Object.keys(reqs).length} requirements · source: ${esc(d.sheet||'Submissions - Master Data')}</p></div>${sheetBtn(d.sheet||'Submissions - Master Data')}<button class="btn btn-ghost" id="subExport">↓ Export</button></div>
+    <div class="sub-filters clay fade-in">
+      ${sel('subClient','Client',`<option value="">All clients</option>${clients.map(c=>`<option value="${esc(c)}" ${c===SUBV.client?'selected':''}>${esc(c)} (${rows.filter(x=>x.client===c).length})</option>`).join('')}`)}
+      ${sel('subReq','Requirement',`<option value="">All requirements (${reqList.length})</option>${reqList.filter(g=>!SUBV.reqStatus||g.rstat===SUBV.reqStatus||g.key===SUBV.req).map(g=>`<option value="${esc(g.key)}" ${g.key===SUBV.req?'selected':''}>${esc(g.req)}${SUBV.client?'':' · '+esc(g.client)} — ${esc(g.rstat)} (${g.rows.length})</option>`).join('')}`)}
+      ${sel('subReqStatus','Req status',`<option value="">Any status</option>${rStatuses.map(st=>`<option ${st===SUBV.reqStatus?'selected':''}>${esc(st)}</option>`).join('')}`)}
+      ${sel('subPeriod','Submitted',`${[['','Any time'],['7','Last 7 days'],['30','Last 30 days'],['90','Last 90 days'],['year','This year']].map(([v,l])=>`<option value="${v}" ${v===SUBV.period?'selected':''}>${l}</option>`).join('')}`)}
+      ${sel('subSort','Sort by date',`<option value="new" ${SUBV.sort==='new'?'selected':''}>Latest first</option><option value="old" ${SUBV.sort==='old'?'selected':''}>Oldest first</option>`)}
+      <label class="search-pill sub-search">${ico('search','xs')}<input id="subSearch" placeholder="Candidate, SPOC, status…" value="${esc(SUBV.q)}"></label>
+      ${(SUBV.client||SUBV.req||SUBV.reqStatus||SUBV.period||SUBV.stage||SUBV.q)?'<button class="btn btn-ghost btn-xs" id="subClear">Clear filters</button>':''}
+    </div>
+    ${ctx}
+    <div class="stg-strip fade-in">${stageCards}</div>
+    <div class="toolbar fade-in"><div class="segmented"><button data-sub-view="list" class="${SUBV.view==='list'?'active':''}">Submissions (${list.length})</button><button data-sub-view="reqs" class="${SUBV.view==='reqs'?'active':''}">By requirement (${scopeReqs.length})</button></div>
+      <span class="sub">${SUBV.sort==='old'?'Oldest first':'Latest first'}${SUBV.stage?' · showing '+esc(SUB_STAGE_INFO[SUBV.stage].label):''}</span></div>
+    <div class="clay table-card fade-in"><div class="table-scroll">${SUBV.view==='reqs'?reqTable:listTable}</div></div>
+    <details class="sub-legend"><summary>How statuses are grouped into stages</summary><div>${SUB_STAGE_ORDER.map(k=>{ const vals=[...new Set(rows.filter(x=>x.stage===k).map(x=>x.status||'(blank)'))]; return vals.length?`<p><span class="stc stg-${SUB_STAGE_INFO[k].tone}">${esc(SUB_STAGE_INFO[k].label)}</span> ${esc(vals.join(' · '))}</p>`:''; }).join('')}</div></details>`;
+
+  const set=(k,v)=>{ SUBV[k]=v; if(['view','sort','reqStatus'].includes(k)) store.set('subs.'+k,v); renderSubmissions(); };
+  $('#subClient').onchange=e=>{ SUBV.req=''; set('client',e.target.value); };
+  $('#subReq').onchange=e=>{ const k=e.target.value; if(k){ SUBV.client=reqs[k].client; } set('req',k); };
+  $('#subReqStatus').onchange=e=>{ SUBV.req=''; set('reqStatus',e.target.value); };
+  $('#subPeriod').onchange=e=>set('period',e.target.value);
+  $('#subSort').onchange=e=>set('sort',e.target.value);
+  $('#subSearch').oninput=e=>{ SUBV.q=e.target.value; renderSubmissions(); const el=$('#subSearch'); el.focus(); el.setSelectionRange(el.value.length,el.value.length); };
+  if($('#subClear')) $('#subClear').onclick=()=>{ Object.assign(SUBV,{client:'',req:'',reqStatus:'',period:'',stage:'',q:''}); store.set('subs.reqStatus',''); renderSubmissions(); };
+  $('#view').querySelectorAll('[data-sub-stage]').forEach(b=>b.onclick=()=>{ const k=b.dataset.subStage; SUBV.stage=(k==='all'||SUBV.stage===k)?'':k; if(SUBV.stage) SUBV.view='list'; renderSubmissions(); });
+  $('#view').querySelectorAll('[data-sub-view]').forEach(b=>b.onclick=()=>set('view',b.dataset.subView));
+  $('#view').querySelectorAll('[data-sub-req]').forEach(tr=>{ const go2=()=>{ const g=reqs[tr.dataset.subReq]; SUBV.client=g.client; SUBV.req=g.key; SUBV.view='list'; store.set('subs.view','list'); renderSubmissions(); }; tr.onclick=go2; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); go2(); } }; });
+  $('#view').querySelectorAll('[data-sub-row]').forEach(tr=>{ const open=()=>{ const x=rows.find(y=>String(y.r.row)===tr.dataset.subRow); openSubmission(x.r, H, d.sheet, SUB_STAGE_INFO[x.stage].label); }; tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } }; });
+  $('#subExport').onclick=()=>{
+    const tag=(SUBV.client?SUBV.client.replace(/[^\w]+/g,'_')+'-':'')+(SUBV.view==='reqs'?'by-requirement':'submissions');
+    if(SUBV.view==='reqs') downloadCSV(['Requirement','Client','Req status','SPOC','Last submission','Profiles','Feedback pending','In process','Selected','Onboarded','Rejected','Dropped / No show','On hold / Closed','Not updated'],
+      reqRows.map(({g,sc,last})=>[g.req,g.client,g.rstat,g.spoc,fmtD(last),sc.length].concat(['fbp','process','selected','onboarded','rejected','dropped','hold','none'].map(k=>count(sc,k)))), `Revenue-Hub-${tag}.csv`);
+    else downloadCSV(['Stage'].concat(H), list.map(x=>[SUB_STAGE_INFO[x.stage].label].concat(x.r.values)), `Revenue-Hub-${tag}.csv`);
   };
-  $('#subSearch').oninput=paint; $('#subClient').onchange=()=>{ byClient=false; paint(); }; paint();
-  document.querySelectorAll('[data-sub-kpi]').forEach(k=>k.onclick=()=>{ const v=k.dataset.subKpi;
-    if(v==='clients'){ byClient=!byClient; }
-    else { byClient=false; $('#subClient').value=''; $('#subSearch').value=''; if(v==='candidates') $('#subSearch').focus(); }
-    document.querySelectorAll('[data-sub-kpi]').forEach(x=>x.classList.toggle('sel', x===k && (v!=='clients'||byClient)));
-    paint(); });
-  $('#subRefresh').onclick=showSubmissions;
-  $('#subExport').onclick=()=>downloadCSV(headers,rows.map(r=>r.values),'Revenue-Hub-Submissions.csv');
 }
 function downloadCSV(headers, rows, filename){
   const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
