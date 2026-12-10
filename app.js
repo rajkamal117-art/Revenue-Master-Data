@@ -152,13 +152,42 @@ async function startApp(){
     // Keep the time-based greeting exclusively inside the Dashboard welcome card.
     $('#greetHi').textContent = '';
     renderNav();
-    go({name:'dashboard'});
+    addRefreshButton();
+    await go({name:'dashboard'});
+    markSynced();
   }catch(e){
     if($('#login').hidden) $('#view').innerHTML = emptyState('Could not load the app. Check API_URL in config.js and the sheet names in Code.gs.','lock');
   }
 }
 
+/* ---------- Refresh: reload everything from the Google Sheet ---------- */
+const SYNC = { at:0, hiddenAt:0, busy:false };
+function addRefreshButton(){
+  if($('#syncBtn')||!$('#bellBtn')) return;
+  $('#bellBtn').insertAdjacentHTML('beforebegin',`<button class="sync-btn" id="syncBtn" type="button" title="Reload the latest data from the Google Sheet"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sync-txt"><b>Refresh</b><small id="syncTime">from sheet</small></span></button>`);
+  $('#syncBtn').onclick=()=>refreshAll(false);
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){ SYNC.hiddenAt=Date.now(); return; }
+    // Back from another tab (e.g. after editing the sheet): reload quietly if away 20s+ and no form is open.
+    if(SYNC.hiddenAt && Date.now()-SYNC.hiddenAt>20000) refreshAll(true);
+  });
+}
+function markSynced(){ SYNC.at=Date.now(); const t=$('#syncTime'); if(t) t.textContent='Updated '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}); }
+async function refreshAll(quiet){
+  if(SYNC.busy || !S.boot) return;
+  if($('#drawer').classList.contains('open')){ if(!quiet) toast('Save or close the open form first, then refresh','pink'); return; }
+  const b=$('#syncBtn'); SYNC.busy=true; if(b) b.classList.add('busy');
+  try{
+    S.data={}; S.dash=null; if(S.rv) S.rv.data=null; RH2.submissions=null;
+    S.boot=await api('getBootstrap'); renderNav();
+    await go(S.route||{name:'dashboard'});
+    markSynced(); if(!quiet) toast('Up to date with the Google Sheet');
+  }catch(e){ if(!quiet) toast(e.message||'Could not refresh','pink'); }
+  finally{ SYNC.busy=false; if(b) b.classList.remove('busy'); }
+}
+
 function bindChrome(){
+  if(window.MutationObserver && $('#view')) new MutationObserver(()=>hydrateIcons($('#view'))).observe($('#view'),{childList:true,subtree:true});
   $('#menuBtn').onclick = ()=> $('#sidebar').classList.toggle('open');
   $('#bellBtn').onclick = toggleAlerts;
   $('#scrim').onclick = closeDrawer;
@@ -212,7 +241,7 @@ function go(route){
   if(['revenue','resources','skills','spocs'].includes(route.name)) return showAnalytics(route.name);
   if(route.name==='monthlyClosures') return showMonthlyClosures();
   if(route.name==='clients') return showClients();
-  if(route.name==='roster') return showRoster(route.status);
+  if(route.name==='roster') return showRoster(route.status, route);
   if(route.name==='module'){ if(!route.q) delete S.data[route.key]; return showModule(route.key, route.q, route.openRow); }
   if(route.name==='audit') return showAudit();
 }
@@ -266,7 +295,7 @@ async function showDashboard(force){
   requestAnimationFrame(()=> document.querySelectorAll('[data-w]').forEach(el=>{ el.style.width=el.dataset.w; }));
   bindOpeners($('#view'));
   $('#view').querySelectorAll('[data-dashboard-kpi]').forEach(el=>el.addEventListener('click',()=>openDashboardKpi(el.dataset.dashboardKpi)));
-  $('#view').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>{S.rv.sel={bu:[el.dataset.bu]};rvSave();go({name:'resources'});}));
+  $('#view').querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>go({name:'roster',status:'both',bu:el.dataset.bu,client:'all'})));
   const buFilter=$('#dashBuClientFilter');
   if(buFilter) buFilter.addEventListener('change',()=>updateDashboardBuChart(buFilter.value));
 }
@@ -283,7 +312,7 @@ async function updateDashboardBuChart(client){
     }catch(e){ chart.innerHTML=emptyState('Could not load BU headcount for this client','dashboard'); }
   }
   if(subtitle) subtitle.textContent=(client||'All clients')+' · Active + notice period';
-  chart.querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>{S.rv.sel={client:client?[client]:[],bu:[el.dataset.bu],st:['Active','NP']};rvSave();go({name:'resources'});}));
+  chart.querySelectorAll('[data-bu]').forEach(el=>el.addEventListener('click',()=>go({name:'roster',status:'both',bu:el.dataset.bu,client:client||'all'})));
 }
 
 function openDashboardKpi(key){
@@ -448,6 +477,21 @@ async function showModule(key, q, openRow){
    ===================================================================== */
 const RH2 = { activities:[], submissions:null, activityPeriod:'all', activityQuery:'' };
 function dateISO(d){ const x=d||new Date(); return new Date(x.getTime()-x.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+function openSubmission(rec, headers, sheet){
+  if(!rec) return;
+  const v=i=>rec.values[i]||'';
+  const name=v(headers.findIndex(h=>/candidate name/i.test(h)))||'Submission';
+  const client=v(headers.findIndex(h=>/^client$/i.test(h)));
+  $('#drawer').innerHTML=`
+    <div class="dr-head"><span class="ini" style="width:44px;height:44px;border-radius:14px;font-size:14px;background:${hashColor(name)}">${esc(initials(name))}</span>
+      <div style="min-width:0"><h3>${esc(name)}</h3><p>${esc(client)} · row ${rec.row} in “${esc(sheet)}”</p></div>
+      <button class="close-x" id="drClose" aria-label="Close">×</button></div>
+    <div class="dr-body"><div class="detail-grid">${headers.map((h,i)=>h?`<div class="detail-f"><span>${esc(h)}</span><b>${esc(v(i))||'—'}</b></div>`:'').join('')}</div></div>
+    <div class="dr-foot"><a class="btn btn-ghost btn-sheet" target="_blank" rel="noopener" href="${esc(rowHref(sheet, rec.row))}">${ico('cloud','xs')} Open this row in Sheet</a><span style="flex:1"></span><button class="btn btn-ghost" id="drDone">Close</button></div>`;
+  $('#drClose').onclick=closeDrawer; $('#drDone').onclick=closeDrawer;
+  $('#scrim').hidden=false; requestAnimationFrame(()=>$('#drawer').classList.add('open'));
+}
+
 function showSubmissions(){
   $('#pageTitle').textContent='Submissions';
   loading();
@@ -466,15 +510,29 @@ function renderSubmissions(){
   const clients=[...new Set(rows.map(r=>clientIx>=0?r.values[clientIx]:'').filter(Boolean))].sort();
   $('#view').innerHTML=`
     <div class="mod-head fade-in"><span class="clay-ico xl tone-blue" data-icon="doc"></span><div class="grow"><h2>Submissions & Feedback Tracker</h2><p>Historical candidate submissions · Source: ${esc(d.sheet||'Submissions - Master Data')}</p></div>${sheetBtn(d.sheet||'Submissions - Master Data')}<button class="btn btn-ghost" id="subRefresh">↻ Refresh</button><button class="btn btn-ghost" id="subExport">↓ Export CSV</button></div>
-    <div class="kpis"><div class="clay kpi"><span class="kpi-label">Total submissions</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">Historical records loaded</span></div><div class="clay kpi"><span class="kpi-label">Clients</span><span class="kpi-value">${clients.length}</span><span class="kpi-foot">Distinct client names</span></div><div class="clay kpi"><span class="kpi-label">Candidates</span><span class="kpi-value">${new Set(rows.map(r=>candIx>=0?r.values[candIx]:'').filter(Boolean)).size}</span><span class="kpi-foot">Distinct candidate names</span></div></div>
+    <div class="kpis"><div class="clay kpi kpi-click" role="button" tabindex="0" data-sub-kpi="all"><span class="kpi-label">Total submissions</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">Historical records loaded</span></div><div class="clay kpi kpi-click" role="button" tabindex="0" data-sub-kpi="clients"><span class="kpi-label">Clients</span><span class="kpi-value">${clients.length}</span><span class="kpi-foot">View submissions by client</span></div><div class="clay kpi kpi-click" role="button" tabindex="0" data-sub-kpi="candidates"><span class="kpi-label">Candidates</span><span class="kpi-value">${new Set(rows.map(r=>candIx>=0?r.values[candIx]:'').filter(Boolean)).size}</span><span class="kpi-foot">Distinct candidate names</span></div></div>
     <div class="toolbar"><label class="search-pill">⌕ <input id="subSearch" placeholder="Search candidate, requirement, SPOC…"></label><select class="select" id="subClient"><option value="">All clients</option>${clients.map(c=>`<option>${esc(c)}</option>`).join('')}</select><span class="sub">${rows.length} records</span></div>
     <div class="clay table-card"><div class="table-scroll" id="subTable"></div></div>`;
+  let byClient=false;
   const paint=()=>{
     const q=($('#subSearch')?.value||'').toLowerCase(), client=$('#subClient')?.value||'';
     const filtered=rows.filter(r=>(!client||r.values[clientIx]===client)&&(!q||r.values.join(' ').toLowerCase().includes(q)));
-    $('#subTable').innerHTML=filtered.length?`<table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${filtered.slice(0,500).map(r=>`<tr>${r.values.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table><div class="sub" style="padding:12px">Showing ${Math.min(filtered.length,500)} of ${filtered.length} matching records.</div>`:emptyState('No matching submissions','search');
+    if(byClient){
+      const m={}; filtered.forEach(r=>{ const c=(clientIx>=0?r.values[clientIx]:'')||'Unassigned'; const g=m[c]=m[c]||{n:0,cand:new Set()}; g.n++; if(candIx>=0&&r.values[candIx]) g.cand.add(r.values[candIx]); });
+      const list=Object.entries(m).sort((a,b)=>b[1].n-a[1].n||a[0].localeCompare(b[0])), max=Math.max(1,...list.map(x=>x[1].n));
+      $('#subTable').innerHTML=list.length?`<table class="roster-sum"><thead><tr><th>Client</th><th class="num">Submissions</th><th>Candidates</th></tr></thead><tbody>${list.map(([c,g])=>`<tr class="click-row" tabindex="0" data-sub-client="${esc(c)}" title="Show ${esc(c)} submissions"><td><b>${esc(c)}</b></td><td class="num"><div class="bar-cell"><span class="bar"><i style="width:${Math.round(g.n/max*100)}%"></i></span><b>${g.n}</b></div></td><td>${g.cand.size}</td></tr>`).join('')}</tbody></table>`:emptyState('No matching submissions','search');
+      $('#subTable').querySelectorAll('[data-sub-client]').forEach(tr=>tr.onclick=()=>{ byClient=false; $('#subClient').value=tr.dataset.subClient; paint(); });
+      return;
+    }
+    $('#subTable').innerHTML=filtered.length?`<table><thead><tr>${headers.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${filtered.slice(0,500).map(r=>`<tr class="click-row" tabindex="0" data-sub-row="${r.row}" title="Open this submission">${r.values.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table><div class="sub" style="padding:12px">Showing ${Math.min(filtered.length,500)} of ${filtered.length} matching records.</div>`:emptyState('No matching submissions','search');
+    $('#subTable').querySelectorAll('[data-sub-row]').forEach(tr=>{ const open=()=>openSubmission(rows.find(r=>String(r.row)===tr.dataset.subRow), headers, d.sheet); tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } }; });
   };
-  $('#subSearch').oninput=paint; $('#subClient').onchange=paint; paint();
+  $('#subSearch').oninput=paint; $('#subClient').onchange=()=>{ byClient=false; paint(); }; paint();
+  document.querySelectorAll('[data-sub-kpi]').forEach(k=>k.onclick=()=>{ const v=k.dataset.subKpi;
+    if(v==='clients'){ byClient=!byClient; }
+    else { byClient=false; $('#subClient').value=''; $('#subSearch').value=''; if(v==='candidates') $('#subSearch').focus(); }
+    document.querySelectorAll('[data-sub-kpi]').forEach(x=>x.classList.toggle('sel', x===k && (v!=='clients'||byClient)));
+    paint(); });
   $('#subRefresh').onclick=showSubmissions;
   $('#subExport').onclick=()=>downloadCSV(headers,rows.map(r=>r.values),'Revenue-Hub-Submissions.csv');
 }
@@ -496,6 +554,7 @@ function renderActivities(){
     const dt=String(r['Activity Date']||'');
     const d=new Date(dt), now=new Date(); const start=new Date(now); start.setHours(0,0,0,0);
     if(period==='today' && dt!==today) return false;
+    if(period==='overdue' && !(r['Follow-up Date']&&r['Follow-up Date']<today&&!/complete|cancel/i.test(r.Status||''))) return false;
     if(period==='week'){ const day=(now.getDay()+6)%7; start.setDate(now.getDate()-day); const weekStart=dateISO(start); if(dt<weekStart) return false; }
     if(period==='month' && !(d.getMonth()===now.getMonth()&&d.getFullYear()===now.getFullYear())) return false;
     return !q||Object.values(r).join(' ').toLowerCase().includes(q);
@@ -504,13 +563,15 @@ function renderActivities(){
   const overdue=rows.filter(r=>r['Follow-up Date']&&r['Follow-up Date']<today&&!/complete|cancel/i.test(r.Status||'')).length;
   $('#view').innerHTML=`
     <div class="mod-head fade-in"><span class="clay-ico xl tone-mint" data-icon="calendar"></span><div class="grow"><h2>My Activities</h2><p>Your day-to-day work journal, commitments and follow-ups · saved to the “My Activities” tab</p></div>${sheetBtn('My Activities')}<button class="btn btn-mint" id="newActivity">＋ Log activity</button></div>
-    <div class="kpis"><div class="clay kpi"><span class="kpi-label">Activities today</span><span class="kpi-value">${countToday}</span><span class="kpi-foot">Recorded work entries</span></div><div class="clay kpi"><span class="kpi-label">Total history</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">All recorded activities</span></div><div class="clay kpi"><span class="kpi-label">Overdue follow-ups</span><span class="kpi-value">${overdue}</span><span class="kpi-foot">Based on follow-up dates</span></div></div>
+    <div class="kpis"><div class="clay kpi kpi-click${period==='today'?' sel':''}" role="button" tabindex="0" data-act-period="today"><span class="kpi-label">Activities today</span><span class="kpi-value">${countToday}</span><span class="kpi-foot">Recorded work entries</span></div><div class="clay kpi kpi-click${period==='all'?' sel':''}" role="button" tabindex="0" data-act-period="all"><span class="kpi-label">Total history</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">All recorded activities</span></div><div class="clay kpi kpi-click${period==='overdue'?' sel':''}" role="button" tabindex="0" data-act-period="overdue"><span class="kpi-label">Overdue follow-ups</span><span class="kpi-value">${overdue}</span><span class="kpi-foot">Based on follow-up dates</span></div></div>
     <div class="toolbar"><div class="segmented"><button data-period="today" class="${period==='today'?'active':''}">Today</button><button data-period="week" class="${period==='week'?'active':''}">This week</button><button data-period="month" class="${period==='month'?'active':''}">This month</button><button data-period="all" class="${period==='all'?'active':''}">All history</button></div><label class="search-pill">⌕ <input id="activitySearch" placeholder="Search your activities…" value="${esc(RH2.activityQuery)}"></label></div>
-    <div class="clay table-card"><div class="table-scroll"><table><thead><tr><th>Date</th><th>Client</th><th>Category</th><th>Activity</th><th>Outcome</th><th>Next action</th><th>Follow-up</th><th>Status</th><th></th></tr></thead><tbody>${filtered.map(r=>`<tr><td>${esc(r['Activity Date'])}</td><td>${esc(r.Client)}</td><td>${esc(r.Category)}</td><td><b>${esc(r['Activity Title'])}</b><div class="sub">${esc(r.Description)}</div></td><td>${esc(r.Outcome)}</td><td>${esc(r['Next Action'])}</td><td>${esc(r['Follow-up Date'])}</td><td>${esc(r.Status)}</td><td><button class="btn btn-ghost btn-xs" data-edit-activity="${esc(r['Activity ID'])}">Edit</button></td></tr>`).join('')||`<tr><td colspan="9" class="sub" style="padding:28px;text-align:center">No activities found for this period. Log your first activity.</td></tr>`}</tbody></table></div></div>`;
+    <div class="clay table-card"><div class="table-scroll"><table><thead><tr><th>Date</th><th>Client</th><th>Category</th><th>Activity</th><th>Outcome</th><th>Next action</th><th>Follow-up</th><th>Status</th><th></th></tr></thead><tbody>${filtered.map(r=>`<tr class="click-row" tabindex="0" data-activity-row="${esc(r['Activity ID'])}" title="Open this activity"><td>${esc(r['Activity Date'])}</td><td>${esc(r.Client)}</td><td>${esc(r.Category)}</td><td><b>${esc(r['Activity Title'])}</b><div class="sub">${esc(r.Description)}</div></td><td>${esc(r.Outcome)}</td><td>${esc(r['Next Action'])}</td><td>${esc(r['Follow-up Date'])}</td><td>${esc(r.Status)}</td><td><button class="btn btn-ghost btn-xs" data-edit-activity="${esc(r['Activity ID'])}">Edit</button></td></tr>`).join('')||`<tr><td colspan="9" class="sub" style="padding:28px;text-align:center">No activities found for this period. Log your first activity.</td></tr>`}</tbody></table></div></div>`;
   $('#newActivity').onclick=()=>openActivityForm();
   $('#activitySearch').oninput=e=>{RH2.activityQuery=e.target.value;renderActivities();const el=$('#activitySearch');el.focus();el.setSelectionRange(el.value.length,el.value.length);};
   document.querySelectorAll('[data-period]').forEach(b=>b.onclick=()=>{RH2.activityPeriod=b.dataset.period;renderActivities();});
-  document.querySelectorAll('[data-edit-activity]').forEach(b=>b.onclick=()=>openActivityForm(rows.find(r=>r['Activity ID']===b.dataset.editActivity)));
+  document.querySelectorAll('[data-edit-activity]').forEach(b=>b.onclick=e=>{e.stopPropagation();openActivityForm(rows.find(r=>r['Activity ID']===b.dataset.editActivity));});
+  document.querySelectorAll('[data-activity-row]').forEach(tr=>{const open=()=>openActivityForm(rows.find(r=>r['Activity ID']===tr.dataset.activityRow));tr.onclick=open;tr.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();open();}};});
+  document.querySelectorAll('[data-act-period]').forEach(k=>{const set=()=>{RH2.activityPeriod=k.dataset.actPeriod;renderActivities();};k.onclick=set;k.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();set();}};});
 }
 function openActivityForm(record){
   const r=record||{}, scrim=$('#scrim'), drawer=$('#drawer');
@@ -546,7 +607,7 @@ async function showCEOReview(){
     const rows=emp.rows||[], cols=emp.columns||[];
     const ix=name=>cols.findIndex(c=>String(c.name||'').toLowerCase()===name.toLowerCase());
     const val=(r,n)=>{const i=ix(n);return i<0?'':r.d[i];};
-    const active=rows.filter(r=>/active|^np$/i.test(String(val(r,'Status'))));
+    const active=rows.filter(r=>/^(active|np)$/i.test(String(val(r,'Status')).trim()));   // exact match: "Inactive" is not counted
     const clients=[...new Set(active.map(r=>val(r,'Client')).filter(Boolean))];
     $('#view').innerHTML=`
       <div class="mod-head"><span class="clay-ico xl tone-lavender" data-icon="dashboard"></span><div class="grow"><h2>CEO Review & Management Meeting</h2><p>Weekly operating review and monthly P&L / OKR agenda</p></div><button class="btn btn-ghost" id="ceoRefresh">↻ Refresh</button></div>
@@ -557,11 +618,12 @@ async function showCEOReview(){
         <div class="review-item"><b>Account Mining & Growth – 15 mins</b><p>Client organisation mapping by BU and headcount; POD / solution opportunities; pipeline leads; CEO reference notes.</p><button class="btn btn-ghost btn-xs" data-goto="clients">Open Clients</button></div>
         <div class="review-item"><b>P&L – 10 mins</b><p>Net contribution per client; resources billed vs target margin; bench cost.</p><button class="btn btn-ghost btn-xs" data-goto="revenue">Open Revenue & Margin</button></div>
        </div>
-       <div class="clay card span-6"><div class="card-h"><h3>Monthly Review – First Monday</h3></div><div class="review-item"><b>P&L Review</b><p>Net contribution by client, BU and location; attrition; bench cost; below-target margins; lowest-margin resources; revenue trends.</p></div><div class="review-item"><b>OKR Review</b><p>Assigned targets vs achievements.</p></div><div class="sub">Current data snapshot</div><div class="mini-kpis"><div><b>${active.length}</b><span>Active + NP resources</span></div><div><b>${clients.length}</b><span>Clients represented</span></div><div><b>${sub.total||0}</b><span>Submission records</span></div></div><p class="sub">P&L and billed-vs-target figures must be connected to verified billing / cost sources before being reported as actuals.</p></div>
+       <div class="clay card span-6"><div class="card-h"><h3>Monthly Review – First Monday</h3></div><div class="review-item"><b>P&L Review</b><p>Net contribution by client, BU and location; attrition; bench cost; below-target margins; lowest-margin resources; revenue trends.</p></div><div class="review-item"><b>OKR Review</b><p>Assigned targets vs achievements.</p></div><div class="sub">Current data snapshot</div><div class="mini-kpis"><button type="button" class="mini-kpi-btn" data-ceo="people"><b>${active.length}</b><span>Active + NP resources</span></button><button type="button" class="mini-kpi-btn" data-ceo="clients"><b>${clients.length}</b><span>Clients represented</span></button><button type="button" class="mini-kpi-btn" data-ceo="submissions"><b>${sub.total||0}</b><span>Submission records</span></button></div><p class="sub">P&L and billed-vs-target figures must be connected to verified billing / cost sources before being reported as actuals.</p></div>
       </div>
       <div class="clay card"><div class="card-h"><h3>Meeting notes & commitments</h3><span class="chip t-lavender">Initial release</span></div><p>Use the Meeting Register to capture discussion notes, decisions, action items and next review dates. Track assigned follow-ups in Tasks & Follow-ups.</p><button class="btn btn-mint" id="openActivities">＋ Record meeting action</button><button class="btn btn-ghost" id="openMeetings">Open Meeting Register</button></div>`;
     $('#ceoRefresh').onclick=showCEOReview; $('#openActivities').onclick=()=>go({name:'meetings'}); $('#openMeetings').onclick=()=>go({name:'meetings'});
     document.querySelectorAll('[data-goto]').forEach(b=>b.onclick=()=>go({name:b.dataset.goto}));
+    document.querySelectorAll('[data-ceo]').forEach(b=>b.onclick=()=>{ const k=b.dataset.ceo; if(k==='submissions') go({name:'submissions'}); else go({name:'roster',status:'both',client:'all',view:k}); });
   }catch(e){$('#view').innerHTML=emptyState(e.message||'Unable to prepare CEO review','dashboard');}
 }
 
@@ -578,13 +640,16 @@ const HUB_REGS={
 async function showHubRegister(key){
  const cfg=HUB_REGS[key]; $('#pageTitle').textContent=cfg.title; loading();
  try{const d=await api('getHubRegister',key); const rows=d.rows||[], today=dateISO(new Date());
- const overdue=rows.filter(r=>{const dt=r['Due Date']||r['Follow-up Date'];return dt&&dt<today&&!/complete|closed|cancel|dismiss/i.test(r.Status||'');}).length;
+ const isOpen=r=>!/complete|closed|cancel|dismiss/i.test(r.Status||''), isOver=r=>{const dt=r['Due Date']||r['Follow-up Date']||r['Next Review Date'];return dt&&dt<today&&isOpen(r);};
+ const overdue=rows.filter(isOver).length; let mode='all';
  $('#view').innerHTML=`<div class="mod-head"><span class="clay-ico xl tone-lavender" data-icon="${key==='reminders'?'bell':key==='meetings'?'calendar':key==='intelligence'?'search':'check'}"></span><div class="grow"><h2>${cfg.title}</h2><p>Saved straight to the “${esc(d.sheet)}” tab of your Google Sheet</p></div>${sheetBtn(d.sheet,d.gid)}<button class="btn btn-mint" id="hubNew">＋ Add ${cfg.title.replace(/s$/,'')}</button><button class="btn btn-ghost" id="hubRefresh">↻ Refresh</button></div>
- <div class="kpis"><div class="clay kpi"><span class="kpi-label">Total records</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">Saved in ${esc(d.sheet)}</span></div><div class="clay kpi"><span class="kpi-label">Open / active</span><span class="kpi-value">${rows.filter(r=>!/complete|closed|cancel|dismiss/i.test(r.Status||'')).length}</span><span class="kpi-foot">Not marked complete</span></div><div class="clay kpi"><span class="kpi-label">Overdue</span><span class="kpi-value">${overdue}</span><span class="kpi-foot">Past due date</span></div></div>
+ <div class="kpis"><button type="button" class="clay kpi kpi-click sel" data-hub-mode="all"><span class="kpi-label">Total records</span><span class="kpi-value">${rows.length}</span><span class="kpi-foot">Show all · saved in ${esc(d.sheet)}</span></button><button type="button" class="clay kpi kpi-click" data-hub-mode="open"><span class="kpi-label">Open / active</span><span class="kpi-value">${rows.filter(isOpen).length}</span><span class="kpi-foot">Show items not completed</span></button><button type="button" class="clay kpi kpi-click" data-hub-mode="overdue"><span class="kpi-label">Overdue</span><span class="kpi-value">${overdue}</span><span class="kpi-foot">Show items past due date</span></button></div>
  <div class="toolbar"><label class="search-pill">⌕ <input id="hubSearch" placeholder="Search ${cfg.title.toLowerCase()}…"></label><button class="btn btn-ghost" id="hubExport">↓ Export CSV</button></div><div class="clay table-card"><div class="table-scroll" id="hubTable"></div></div>`;
  const cols=[cfg.id].concat(cfg.fields.map(f=>f[0]));
- const paint=()=>{const q=($('#hubSearch').value||'').toLowerCase(), filtered=rows.filter(r=>Object.values(r).join(' ').toLowerCase().includes(q));$('#hubTable').innerHTML=filtered.length?`<table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>${filtered.map(r=>`<tr>${cols.map(c=>`<td>${esc(r[c]||'')}</td>`).join('')}<td><button class="btn btn-ghost btn-xs" data-hub-edit="${esc(r[cfg.id])}">Edit</button></td></tr>`).join('')}</tbody></table>`:emptyState('No records yet. Add the first record to start building this register.','doc');};
- paint(); $('#hubSearch').oninput=paint; $('#hubNew').onclick=()=>openHubRecord(key,null); $('#hubRefresh').onclick=()=>showHubRegister(key); $('#hubExport').onclick=()=>downloadCSV(cols,rows.map(r=>cols.map(c=>r[c]||'')),`Revenue-Hub-${key}.csv`); $('#hubTable').onclick=e=>{const b=e.target.closest('[data-hub-edit]');if(b)openHubRecord(key,rows.find(r=>r[cfg.id]===b.dataset.hubEdit));};
+ const paint=()=>{const q=($('#hubSearch').value||'').toLowerCase(), filtered=rows.filter(r=>(mode==='all'||(mode==='open'?isOpen(r):isOver(r)))&&Object.values(r).join(' ').toLowerCase().includes(q));$('#hubTable').innerHTML=filtered.length?`<table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join('')}<th>Actions</th></tr></thead><tbody>${filtered.map(r=>`<tr class="click-row" tabindex="0" data-hub-row="${esc(r[cfg.id])}" title="Open this record">${cols.map(c=>`<td>${esc(r[c]||'')}</td>`).join('')}<td><button class="btn btn-ghost btn-xs" data-hub-edit="${esc(r[cfg.id])}">Edit</button></td></tr>`).join('')}</tbody></table>`:emptyState('No records yet. Add the first record to start building this register.','doc');};
+ paint(); $('#hubSearch').oninput=paint; $('#hubNew').onclick=()=>openHubRecord(key,null); $('#hubRefresh').onclick=()=>showHubRegister(key); $('#hubExport').onclick=()=>downloadCSV(cols,rows.map(r=>cols.map(c=>r[c]||'')),`Revenue-Hub-${key}.csv`); $('#hubTable').onclick=e=>{const b=e.target.closest('[data-hub-edit],[data-hub-row]');if(b){const id=b.dataset.hubEdit||b.dataset.hubRow;openHubRecord(key,rows.find(r=>r[cfg.id]===id));}};
+ $('#hubTable').onkeydown=e=>{const b=e.target.closest('[data-hub-row]');if(b&&e.key==='Enter'){e.preventDefault();openHubRecord(key,rows.find(r=>r[cfg.id]===b.dataset.hubRow));}};
+ document.querySelectorAll('[data-hub-mode]').forEach(k=>k.onclick=()=>{mode=k.dataset.hubMode;document.querySelectorAll('[data-hub-mode]').forEach(x=>x.classList.toggle('sel',x===k));paint();});
  }catch(e){$('#view').innerHTML=emptyState(e.message||'Unable to load register','doc');}
 }
 function openHubRecord(key,record){
@@ -613,9 +678,10 @@ const ROSTER_STATUS = { active:{label:'Active', title:'Active Resources', match:
                         both:{label:'Active + NP', title:'Active & Notice Period', match:['active','np']} };
 const ROSTER_COLS = [['Employee Name'],['BU'],['Skill'],['Resource Loc','Location','BU - Location'],['Client Manager','SPOC'],['Client DOJ'],['Status']];
 
-async function showRoster(status){
+async function showRoster(status, opts){
   ROSTER.status = ROSTER_STATUS[status] ? status : 'active';
   ROSTER.view='people'; ROSTER.bu=''; ROSTER.skill=''; ROSTER.q='';
+  opts=opts||{}; if(opts.client){ ROSTER.client=opts.client; store.set('roster.client',opts.client); } if(opts.bu) ROSTER.bu=opts.bu; if(opts.view) ROSTER.view=opts.view;
   $('#pageTitle').textContent = ROSTER_STATUS[ROSTER.status].title;
   loading();
   try{
@@ -729,7 +795,7 @@ function renderRoster(){
   $('#view').querySelectorAll('[data-roster-clear]').forEach(b=>b.onclick=()=>{ const k=b.dataset.rosterClear; if(k==='client'){ ROSTER.client='all'; store.set('roster.client','all'); } else ROSTER[k]=''; renderRoster(); });
   $('#rosterClient').onchange=e=>setClient(e.target.value);
   $('#view').querySelectorAll('[data-roster-client]').forEach(b=>b.onclick=()=>setClient(b.dataset.rosterClient));
-  $('#view').querySelectorAll('[data-roster-status]').forEach(b=>b.onclick=()=>{ S.route={name:'roster',status:b.dataset.rosterStatus}; ROSTER.status=b.dataset.rosterStatus; $('#pageTitle').textContent=ROSTER_STATUS[ROSTER.status].title; renderRoster(); });
+  $('#view').querySelectorAll('[data-roster-status]').forEach(b=>b.onclick=()=>{ S.route={name:'roster',status:b.dataset.rosterStatus}; setActiveNav(); ROSTER.status=b.dataset.rosterStatus; $('#pageTitle').textContent=ROSTER_STATUS[ROSTER.status].title; renderRoster(); });
   $('#rosterSearch').oninput=e=>{ ROSTER.q=e.target.value; renderRoster(); const el=$('#rosterSearch'); el.focus(); el.setSelectionRange(el.value.length,el.value.length); };
   $('#rosterBack').onclick=()=>go({name:'dashboard'});
   if($('#rosterAdd')) $('#rosterAdd').onclick=()=>openRecord('employees',null);
@@ -763,6 +829,7 @@ function sheetHref(name,gid){
   if(!a.url) return '#';
   return a.url.split('#')[0]+(g!==undefined&&g!==null?'#gid='+g:'');
 }
+function rowHref(name,row){ const h=sheetHref(name); return h==='#'?h:h+(h.includes('#gid=')?'&':'#')+'range=A'+row+':'+row; }
 function sheetBtn(name,gid){
   return `<a class="btn btn-ghost btn-sheet" href="${esc(sheetHref(name,gid))}" target="_blank" rel="noopener" title="Open the “${esc(name)}” tab in Google Sheets">${ico('cloud','xs')} Open in Sheet</a>`;
 }
@@ -883,7 +950,7 @@ function openRecord(key,rowNum){
   $('#drawer').innerHTML=`
     <div class="dr-head">
       ${rec&&m.titleCol>-1?`<span class="ini" style="width:52px;height:52px;border-radius:18px;font-size:16px;background:${hashColor(title)}">${esc(initials(title))}</span>`:ico(m.icon,'lg')}
-      <div style="min-width:0"><h3>${esc(title)}</h3><p>${esc(sub)}</p></div>
+      <div style="min-width:0"><h3>${esc(title)}</h3><p>${esc(sub)}</p>${rec?`<a class="row-link" target="_blank" rel="noopener" href="${esc(rowHref(m.sheet, rec.r))}">${ico('cloud','xs')} Open row ${rec.r} in Sheet</a>`:''}</div>
       <button class="close-x" id="drClose" aria-label="Close">×</button>
     </div>
     ${rec&&m.statusCol>-1&&rec.d[m.statusCol]?`<div style="padding:0 22px 10px"><span class="chip t-${toneFor(rec.d[m.statusCol])}">${esc(rec.d[m.statusCol])}</span></div>`:''}
