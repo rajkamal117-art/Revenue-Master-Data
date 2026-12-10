@@ -241,7 +241,7 @@ function go(route){
   if(route.name==='assistant') return showHubAssistant();
   if(['revenue','resources','skills','spocs'].includes(route.name)) return showAnalytics(route.name);
   if(route.name==='monthlyClosures') return showMonthlyClosures();
-  if(route.name==='clients') return showClients();
+  if(route.name==='clients') return showClientsHub(route);
   if(route.name==='roster') return showRoster(route.status, route);
   if(route.name==='entity') return showEntity(route.type, route.val);
   if(route.name==='module'){ if(!route.q) delete S.data[route.key]; return showModule(route.key, route.q, route.openRow); }
@@ -1065,6 +1065,199 @@ async function loadEntityRegisters(client){
       (open.length?open:items).slice(0,20).map(x=>`<tr class="click-row" tabindex="0" data-ent-go="${x.route}"><td><b>${esc(x.title)}</b></td><td>${esc(x.label)}</td><td>${esc(x.status||'—')}</td><td>${esc(x.due||'—')}${x.open&&x.due&&x.due<today?' <span class="stc stg-pink">Overdue</span>':''}</td></tr>`).join('')}</tbody></table></div></div>`;
     box.querySelectorAll('[data-ent-go]').forEach(tr=>tr.onclick=()=>go({name:tr.dataset.entGo}));
   }catch(e){ box.innerHTML=''; }
+}
+
+/* =====================================================================
+   CLIENT WORKSPACE — client list on the left, six section boxes on the
+   right (Client Managers & SPOCs, Resources, Business Units, Revenue &
+   Margin, Requirements & Submissions, Tasks & Notes). Clicking a box
+   shows its details underneath. Sources: All Emp Data, Submissions and
+   the registers. Revenue figures are ESTIMATES from All Emp Data.
+   ===================================================================== */
+const CL_SECTIONS = [
+  { key:'spoc',     title:'Client Managers & SPOCs', icon:'chat',    tone:'lavender' },
+  { key:'people',   title:'Resources',               icon:'user',    tone:'blue' },
+  { key:'bu',       title:'Business Units',          icon:'chart',   tone:'mint' },
+  { key:'revenue',  title:'Revenue & Margin',        icon:'sliders', tone:'yellow' },
+  { key:'reqs',     title:'Requirements & Submissions', icon:'doc',  tone:'pink' },
+  { key:'tasks',    title:'Tasks & Notes',           icon:'check',   tone:'mint' }
+];
+const CLV = { client:store.get('cl.client',''), section:store.get('cl.section','people'), status:'current', bu:'', q:'', listQ:'', items:null, itemsFor:null };
+
+async function showClientsHub(route){
+  route=route||{};
+  if(route.client!==undefined){ CLV.client=route.client; store.set('cl.client',CLV.client); }
+  if(route.section){ CLV.section=route.section; }
+  CLV.bu=''; CLV.q=''; CLV.items=null; CLV.itemsFor=null;
+  $('#pageTitle').textContent='Clients';
+  loading();
+  try{
+    delete S.data.employees;
+    const [emp, subs] = await Promise.all([api('getModuleData','employees'), RH2.submissions?Promise.resolve(RH2.submissions):api('getSubmissions').catch(()=>null)]);
+    S.data.employees=prep(emp); RH2.submissions=subs;
+    renderClientsHub();
+  }catch(e){ $('#view').innerHTML=emptyState(e.message||'Could not load clients','folder'); }
+}
+
+function clIndex(m){
+  const ci=n=>m.columns.findIndex(c=>String(c.name).trim().toLowerCase()===n);
+  const first=(...ns)=>{ for(const n of ns){ const i=ci(n); if(i>=0) return i; } return -1; };
+  return { name:m.titleCol>=0?m.titleCol:ci('employee name'), st:ci('status'), client:ci('client'), bu:ci('bu'), skill:ci('skill'),
+           loc:first('resource loc','location','bu - location'), spoc:first('client manager','spoc'), doj:ci('client doj'), rev:ci('revenue'), mg:ci('margin') };
+}
+const clNum=v=>typeof v==='number'?v:(parseFloat(String(v||'').replace(/[,₹\s]/g,''))||0);
+const clRs=n=>'₹'+nfIN.format(Math.round(n||0));
+
+function renderClientsHub(){
+  const m=S.data.employees, I=clIndex(m);
+  const stOf=r=>String(r.d[I.st]||'').trim().toLowerCase();
+  const isCur=r=>['active','np'].includes(stOf(r));
+  const clientOf=r=>String(r.d[I.client]||'').trim()||'Unassigned';
+  // client list: clients with current people first, then the rest
+  const cm={}; m.rows.forEach(r=>{ const c=clientOf(r); const g=cm[c]=cm[c]||{name:c,active:0,np:0,all:0}; g.all++; if(stOf(r)==='active') g.active++; if(stOf(r)==='np') g.np++; });
+  const clients=Object.values(cm).sort((a,b)=>(b.active+b.np)-(a.active+a.np)||a.name.localeCompare(b.name));
+  if(CLV.client && !cm[CLV.client]) CLV.client='';
+  const C=CLV.client, low=C.toLowerCase();
+  const rowsAll=m.rows.filter(r=>!C||clientOf(r)===C);
+  const cur=rowsAll.filter(isCur);
+  const statusRows={active:rowsAll.filter(r=>stOf(r)==='active'), np:rowsAll.filter(r=>stOf(r)==='np'), current:cur, all:rowsAll};
+  const cnt=(list,i,multi)=>{ const o={}; if(i<0) return []; list.forEach(r=>{ (multi?splitNames(r.d[i]):[String(r.d[i]||'').trim()]).filter(Boolean).forEach(v=>o[v]=(o[v]||0)+1); }); return Object.entries(o).sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])); };
+  const bus=cnt(cur,I.bu), skills=cnt(cur,I.skill), spocsEmp=cnt(cur,I.spoc,true);
+  // submissions for this client
+  const subs=RH2.submissions&&RH2.submissions.available?RH2.submissions:null;
+  let sub={rows:[],reqs:[],stage:{}}, spocSub={};
+  if(subs){
+    const H=subs.headers||[], hi=re=>H.findIndex(h=>re.test(String(h).trim()));
+    const iC=hi(/^client$/i), iR=hi(/^requirement$/i), iS=hi(/^c-?\s*status$/i), iD=hi(/date of sub/i), iRS=hi(/^req status$/i), iSp=hi(/^spoc$/i);
+    const sv=(r,i)=>i>=0?String(r.values[i]||'').trim():'';
+    sub.rows=(subs.rows||[]).filter(r=>!C||sv(r,iC).toLowerCase()===low);
+    const rq={};
+    sub.rows.forEach(r=>{ const st=subStage(sv(r,iS)); sub.stage[st]=(sub.stage[st]||0)+1;
+      const k=sv(r,iC)+'|'+sv(r,iR), t=subDate(sv(r,iD)); const g=rq[k]=rq[k]||{k,client:sv(r,iC),req:sv(r,iR),n:0,last:0,rs:'',spoc:'',fbp:0,proc:0,sel:0};
+      g.n++; if(t>=g.last){ g.last=t; g.rs=reqState(sv(r,iRS)); g.spoc=sv(r,iSp)||g.spoc; } if(st==='fbp')g.fbp++; if(st==='process')g.proc++; if(st==='selected'||st==='onboarded')g.sel++;
+      splitNames(sv(r,iSp)).forEach(n=>{ const p=spocSub[n]=spocSub[n]||{reqs:new Set(),n:0}; p.n++; p.reqs.add(k); }); });
+    sub.reqs=Object.values(rq).sort((a,b)=>(a.rs==='Active'?-1:0)-(b.rs==='Active'?-1:0)||b.last-a.last);
+  }
+  const activeReqs=sub.reqs.filter(g=>g.rs==='Active').length;
+  const spocNames=[...new Set(spocsEmp.map(x=>x[0]).concat(Object.keys(spocSub)))];
+  const rev=I.rev>=0?cur.reduce((a,r)=>a+clNum(r.v[I.rev]),0):null, mg=I.mg>=0?cur.reduce((a,r)=>a+clNum(r.v[I.mg]),0):null;
+  const fmtD=t=>t?new Date(t).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}):'—';
+
+  const boxInfo={
+    spoc:   [spocNames.length, spocNames.length===1?'contact':'contacts'],
+    people: [cur.length, `${statusRows.active.length} active · ${statusRows.np.length} on notice`],
+    bu:     [bus.length, `${skills.length} skills`],
+    revenue:[rev==null?'—':compact(rev), 'est. per month'],
+    reqs:   [sub.reqs.length, `${activeReqs} active · ${sub.rows.length} profiles`],
+    tasks:  [CLV.items&&CLV.itemsFor===C?CLV.items.filter(x=>x.open).length:'…', 'open items']
+  };
+  const S_=CLV.section;
+  const box=sec=>`<button type="button" class="cl-box tone-${sec.tone}${S_===sec.key?' sel':''}" data-cl-sec="${sec.key}" aria-pressed="${S_===sec.key}">
+      <span class="cl-box-ico">${ico(sec.icon,'xs')}</span><span class="cl-box-t">${esc(sec.title)}</span>
+      <span class="cl-box-n" ${sec.key==='tasks'?'id="clTaskN"':''}>${esc(String(boxInfo[sec.key][0]))}</span><span class="cl-box-f" ${sec.key==='tasks'?'id="clTaskF"':''}>${esc(boxInfo[sec.key][1])}</span></button>`;
+
+  // ---------- detail panels ----------
+  const peopleTable=list=>{
+    const cols=[['bu','Business unit'],['skill','Skill'],['loc','Location'],['spoc','Client manager']].filter(c=>I[c[0]]>=0);
+    return list.length?`<table class="roster-table"><thead><tr><th>Name</th>${C?'':'<th>Client</th>'}${cols.map(c=>`<th>${c[1]}</th>`).join('')}<th>Status</th>${I.doj>=0?'<th>Client DOJ</th>':''}</tr></thead><tbody>${
+      list.slice().sort((a,b)=>String(a.d[I.name]).localeCompare(String(b.d[I.name]))).map(r=>`<tr class="click-row" tabindex="0" data-row="${r.r}" title="Open ${esc(r.d[I.name])}"><td><div class="name-cell"><span class="ini" style="background:${hashColor(r.d[I.name])}">${esc(initials(r.d[I.name]))}</span><b>${esc(r.d[I.name])}</b></div></td>${C?'':`<td>${ent('client',clientOf(r))}</td>`}${cols.map(c=>`<td>${entAny(c[0],r.d[I[c[0]]])}</td>`).join('')}<td><span class="chip t-${toneFor(r.d[I.st])}">${esc(r.d[I.st]||'—')}</span></td>${I.doj>=0?`<td>${esc(r.d[I.doj]||'')}${tenure(r.v[I.doj])?`<div class="sub">${tenure(r.v[I.doj])}</div>`:''}</td>`:''}</tr>`).join('')}</tbody></table>`
+      : emptyState('No people for this selection.','user');
+  };
+  let detail='';
+  if(S_==='spoc'){
+    const rows=spocNames.map(n=>{ const ppl=cur.filter(r=>splitNames(r.d[I.spoc]).includes(n)); const b=[...new Set(ppl.map(r=>String(r.d[I.bu]||'').trim()).filter(Boolean))];
+      return {n,ppl:ppl.length,bus:b,reqs:spocSub[n]?spocSub[n].reqs.size:0,profiles:spocSub[n]?spocSub[n].n:0}; }).sort((a,b)=>b.ppl-a.ppl||b.profiles-a.profiles||a.n.localeCompare(b.n));
+    detail=`<div class="cl-dh"><h3>Client Managers & SPOCs</h3><span class="sub">From “Client Manager” in All Emp Data and “SPOC” in Submissions</span></div>${rows.length?`<div class="table-scroll"><table class="roster-table"><thead><tr><th>Name</th><th class="num">Resources they manage</th><th>Business units</th><th class="num">Requirements</th><th class="num">Profiles submitted</th></tr></thead><tbody>${
+      rows.map(x=>`<tr><td><b>${ent('spoc',x.n)}</b></td><td class="num">${x.ppl||'–'}</td><td>${x.bus.map(b=>ent('bu',b)).join(', ')||'–'}</td><td class="num">${x.reqs||'–'}</td><td class="num">${x.profiles||'–'}</td></tr>`).join('')}</tbody></table></div>`:emptyState('No client managers or SPOCs recorded for this client.','chat')}`;
+  } else if(S_==='people'){
+    const base=statusRows[CLV.status].filter(r=>!CLV.bu||String(r.d[I.bu]||'').trim()===CLV.bu).filter(r=>!CLV.q||r._s.includes(CLV.q.toLowerCase()));
+    detail=`<div class="cl-dh"><h3>Resources</h3><span class="sub">${base.length} shown${CLV.bu?' · BU '+esc(CLV.bu):''}</span><span class="grow"></span>${canEdit()?'<button class="btn btn-mint btn-xs" id="clAdd">＋ Add new resource</button>':''}<button class="btn btn-ghost btn-xs" id="clCsv">↓ Export</button></div>
+      <div class="cl-tools"><div class="segmented">${[['active','Active',statusRows.active.length],['np','Notice period',statusRows.np.length],['current','Active + NP',cur.length],['all','All records',rowsAll.length]].map(([k,l,n])=>`<button data-cl-status="${k}" class="${CLV.status===k?'active':''}">${l} (${n})</button>`).join('')}</div>
+      ${CLV.bu?`<button class="chip sel cl-clear" data-cl-clearbu>BU: ${esc(CLV.bu)} ✕</button>`:''}<label class="search-pill">${ico('search','xs')}<input id="clSearch" placeholder="Search name, skill, BU…" value="${esc(CLV.q)}"></label></div>
+      <div class="table-scroll">${peopleTable(base)}</div>`;
+    CLV._people=base;
+  } else if(S_==='bu'){
+    const max=Math.max(1,...bus.map(x=>x[1]));
+    detail=`<div class="cl-dh"><h3>Business Units</h3><span class="sub">Active + notice-period headcount · click a row to see its people</span></div>${bus.length?`<div class="table-scroll"><table class="roster-table roster-sum"><thead><tr><th>Business unit</th><th class="num">Headcount</th><th>Skills</th><th>Client managers</th></tr></thead><tbody>${
+      bus.map(([b,n])=>{ const ppl=cur.filter(r=>String(r.d[I.bu]||'').trim()===b); const sk=cnt(ppl,I.skill), sp=cnt(ppl,I.spoc,true);
+        return `<tr class="click-row" tabindex="0" data-cl-bu="${esc(b)}" title="Show the people in ${esc(b)}"><td><b>${ent('bu',b)}</b></td><td class="num"><div class="bar-cell"><span class="bar"><i style="width:${Math.round(n/max*100)}%"></i></span><b>${n}</b></div></td><td>${sk.slice(0,3).map(x=>esc(x[0])).join(', ')}${sk.length>3?` +${sk.length-3}`:''}</td><td>${sp.slice(0,3).map(x=>ent('spoc',x[0])).join(', ')||'–'}</td></tr>`; }).join('')}</tbody></table></div>`:emptyState('No business units recorded for current people.','chart')}`;
+  } else if(S_==='revenue'){
+    const byBU=I.bu>=0&&I.rev>=0?Object.entries(cur.reduce((o,r)=>{ const b=String(r.d[I.bu]||'').trim()||'Unassigned'; const g=o[b]=o[b]||{rev:0,mg:0,n:0}; g.rev+=clNum(r.v[I.rev]); g.mg+=I.mg>=0?clNum(r.v[I.mg]):0; g.n++; return o; },{})).sort((a,b)=>b[1].rev-a[1].rev):[];
+    detail=rev==null?emptyState('All Emp Data has no Revenue column.','chart'):`<div class="cl-dh"><h3>Revenue & Margin <span class="stc stg-yellow">Estimate</span></h3><span class="grow"></span><button class="btn btn-ghost btn-xs" id="clRv">Open full Revenue & Margin →</button></div>
+      <p class="cl-note">Sum of the Revenue and Margin columns in All Emp Data for current (Active + notice-period) people. This is an estimated monthly run-rate, not billed revenue.</p>
+      <div class="cl-money"><div><span>Est. monthly revenue</span><b>${clRs(rev)}</b></div><div><span>Est. monthly margin</span><b>${mg==null?'—':clRs(mg)}</b></div><div><span>Margin %</span><b>${rev&&mg!=null?(Math.round(mg/rev*1000)/10)+'%':'—'}</b></div><div><span>People counted</span><b>${cur.length}</b></div></div>
+      ${byBU.length?`<div class="table-scroll"><table class="roster-table"><thead><tr><th>Business unit</th><th class="num">People</th><th class="num">Est. revenue / month</th><th class="num">Est. margin / month</th><th class="num">Margin %</th></tr></thead><tbody>${byBU.map(([b,g])=>`<tr><td><b>${ent('bu',b)}</b></td><td class="num">${g.n}</td><td class="num">${clRs(g.rev)}</td><td class="num">${clRs(g.mg)}</td><td class="num">${g.rev?(Math.round(g.mg/g.rev*1000)/10)+'%':'–'}</td></tr>`).join('')}</tbody></table></div>`:''}`;
+  } else if(S_==='reqs'){
+    detail=`<div class="cl-dh"><h3>Requirements & Submissions</h3><span class="sub">${sub.reqs.length} requirements · ${sub.rows.length} profiles · active first</span><span class="grow"></span><button class="btn btn-ghost btn-xs" id="clSubs">Open in Submissions →</button></div>
+      ${sub.rows.length?`<div class="ent-stages">${SUB_STAGE_ORDER.filter(k=>sub.stage[k]).map(k=>`<span class="stc stg-${SUB_STAGE_INFO[k].tone}">${esc(SUB_STAGE_INFO[k].label)} <b>${sub.stage[k]}</b></span>`).join('')}</div>
+      <div class="table-scroll"><table class="roster-table"><thead><tr><th>Requirement</th>${C?'':'<th>Client</th>'}<th>Req status</th><th>SPOC</th><th>Last submission</th><th class="num">Profiles</th><th class="num">FBP</th><th class="num">In process</th><th class="num">Selected / Onb</th></tr></thead><tbody>${
+        sub.reqs.slice(0,40).map(g=>`<tr class="click-row" tabindex="0" data-cl-req="${esc(g.k)}" title="Open ${esc(g.req)} in Submissions"><td><b>${esc(g.req)}</b></td>${C?'':`<td>${ent('client',g.client)}</td>`}<td><span class="stc stg-${REQ_TONE[g.rs]||'gray'}">${esc(g.rs)}</span></td><td>${entAny('spoc',g.spoc)||'–'}</td><td>${fmtD(g.last)}</td><td class="num">${g.n}</td><td class="num">${g.fbp||'–'}</td><td class="num">${g.proc||'–'}</td><td class="num">${g.sel||'–'}</td></tr>`).join('')}</tbody></table></div>`
+      :emptyState(subs?'No submissions recorded for this client.':'Submissions could not be loaded.','doc')}`;
+  } else {
+    detail=`<div class="cl-dh"><h3>Tasks & Notes</h3><span class="sub">Open items from Tasks, Reminders, Meeting Register, Client Intelligence and My Activities</span></div><div id="clItems">${CLV.items&&CLV.itemsFor===C?'':'<div class="loader"><div class="blob"></div><div class="blob"></div><div class="blob"></div></div>'}</div>`;
+  }
+
+  $('#view').innerHTML=`
+    <div class="cl-wrap fade-in">
+      <aside class="clay cl-list" aria-label="Clients">
+        <label class="search-pill cl-lsearch">${ico('search','xs')}<input id="clListQ" placeholder="Find a client…" value="${esc(CLV.listQ)}"></label>
+        <button type="button" class="cl-item${!C?' sel':''}" data-cl-client=""><span class="cl-item-n">All clients</span><span class="cl-item-c">${m.rows.filter(isCur).length}</span></button>
+        ${clients.filter(c=>!CLV.listQ||c.name.toLowerCase().includes(CLV.listQ.toLowerCase())).map(c=>`<button type="button" class="cl-item${C===c.name?' sel':''}" data-cl-client="${esc(c.name)}"><span class="cl-item-n">${esc(c.name)}</span><span class="cl-item-c${c.active+c.np?'':' zero'}" title="Active + notice period">${c.active+c.np}</span></button>`).join('')}
+      </aside>
+      <section class="cl-main">
+        <div class="mod-head">${ico('folder','xl')}<div class="grow"><h2>${esc(C||'All clients')}</h2><p>${cur.length} current people · ${bus.length} business units · ${spocNames.length} client managers / SPOCs · ${sub.reqs.length} requirements</p></div>
+          ${C?`<button class="btn btn-ghost" id="clProfile">Full profile →</button>`:''}${sheetBtn(m.sheet)}</div>
+        <div class="cl-boxes">${CL_SECTIONS.map(box).join('')}</div>
+        <div class="clay cl-detail">${detail}</div>
+      </section>
+    </div>`;
+
+  // ---------- events ----------
+  const V=$('#view');
+  V.querySelectorAll('[data-cl-client]').forEach(b=>b.onclick=()=>{ CLV.client=b.dataset.clClient; store.set('cl.client',CLV.client); CLV.bu=''; CLV.q=''; renderClientsHub(); });
+  $('#clListQ').oninput=e=>{ CLV.listQ=e.target.value; renderClientsHub(); const el=$('#clListQ'); el.focus(); el.setSelectionRange(el.value.length,el.value.length); };
+  V.querySelectorAll('[data-cl-sec]').forEach(b=>b.onclick=()=>{ CLV.section=b.dataset.clSec; store.set('cl.section',CLV.section); renderClientsHub(); });
+  if($('#clProfile')) $('#clProfile').onclick=()=>openEntity('client',C);
+  V.querySelectorAll('[data-cl-status]').forEach(b=>b.onclick=()=>{ CLV.status=b.dataset.clStatus; renderClientsHub(); });
+  if($('#clSearch')) $('#clSearch').oninput=e=>{ CLV.q=e.target.value; renderClientsHub(); const el=$('#clSearch'); el.focus(); el.setSelectionRange(el.value.length,el.value.length); };
+  if(V.querySelector('[data-cl-clearbu]')) V.querySelector('[data-cl-clearbu]').onclick=()=>{ CLV.bu=''; renderClientsHub(); };
+  V.querySelectorAll('[data-cl-bu]').forEach(tr=>{ const go2=()=>{ CLV.bu=tr.dataset.clBu; CLV.section='people'; CLV.status='current'; renderClientsHub(); }; tr.onclick=go2; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); go2(); } }; });
+  V.querySelectorAll('tr[data-row]').forEach(tr=>{ const open=()=>openRecord('employees',Number(tr.dataset.row)); tr.onclick=open; tr.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); open(); } }; });
+  if($('#clAdd')) $('#clAdd').onclick=()=>openRecord('employees',null);
+  if($('#clCsv')) $('#clCsv').onclick=()=>downloadCSV(['Name','Client','Business unit','Skill','Location','Client manager','Status','Client DOJ'], (CLV._people||[]).map(r=>[r.d[I.name],clientOf(r),r.d[I.bu]||'',r.d[I.skill]||'',I.loc>=0?r.d[I.loc]:'',I.spoc>=0?r.d[I.spoc]:'',r.d[I.st]||'',I.doj>=0?r.d[I.doj]:'']), `Revenue-Hub-${(C||'all-clients').replace(/[^\w]+/g,'_')}-resources.csv`);
+  if($('#clRv')) $('#clRv').onclick=()=>{ S.rv.sel={client:C?[C]:[]}; S.rv.metric='revenue'; rvSave(); go({name:'revenue'}); };
+  const toSubs=(k)=>{ Object.assign(SUBV,{client:C,req:k||'',reqStatus:'',period:'',stage:'',q:'',view:k?'list':'reqs'}); go({name:'submissions'}); };
+  if($('#clSubs')) $('#clSubs').onclick=()=>toSubs('');
+  V.querySelectorAll('[data-cl-req]').forEach(tr=>tr.onclick=()=>toSubs(tr.dataset.clReq));
+  clLoadItems(C);
+}
+
+/* Open items (tasks, reminders, meetings, intelligence, activities) for the selected client. */
+async function clLoadItems(client){
+  const paint=()=>{
+    if(!S.route||S.route.name!=='clients'||CLV.client!==client) return;
+    const items=CLV.items||[], open=items.filter(x=>x.open);
+    if($('#clTaskN')){ $('#clTaskN').textContent=open.length; }
+    const box=$('#clItems'); if(!box) return;
+    const today=new Date().toISOString().slice(0,10);
+    const list=(open.length?open:items).sort((a,b)=>String(a.due||'9').localeCompare(String(b.due||'9')));
+    box.innerHTML=list.length?`<div class="table-scroll"><table class="roster-table"><thead><tr><th>Item</th><th>Where</th>${client?'':'<th>Client</th>'}<th>Status</th><th>Due / date</th></tr></thead><tbody>${
+      list.slice(0,40).map(x=>`<tr class="click-row" tabindex="0" data-cl-go="${x.route}"><td><b>${esc(x.title)}</b></td><td>${esc(x.label)}</td>${client?'':`<td>${ent('client',x.client)}</td>`}<td>${esc(x.status||'—')}</td><td>${esc(x.due||'—')}${x.open&&x.due&&x.due<today?' <span class="stc stg-pink">Overdue</span>':''}</td></tr>`).join('')}</tbody></table></div>${open.length?'':'<p class="cl-note">Nothing open — showing completed items.</p>'}`
+      : emptyState(client?`No tasks or notes mention ${client} yet.`:'No tasks or notes yet.','check');
+    box.querySelectorAll('[data-cl-go]').forEach(tr=>tr.onclick=()=>go({name:tr.dataset.clGo}));
+  };
+  if(CLV.items&&CLV.itemsFor===client){ paint(); return; }
+  const low=client.toLowerCase();
+  const sources=[['tasks','Tasks & Follow-ups'],['reminders','Reminders'],['meetings','Meeting Register'],['intelligence','Client Intelligence']];
+  try{
+    const res=await Promise.all(sources.map(([k])=>api('getHubRegister',k).then(d=>d.rows||[]).catch(()=>[])).concat([api('getActivities').then(d=>d.rows||[]).catch(()=>[])]));
+    const items=[];
+    res.forEach((rows,i)=>{ const label=i<4?sources[i][1]:'My Activities', route=i<4?sources[i][0]:'activities';
+      rows.filter(r=>!client||String(r.Client||'').trim().toLowerCase()===low||Object.values(r).join(' ').toLowerCase().includes(low))
+        .forEach(r=>items.push({label,route,client:String(r.Client||'').trim(),title:r.Task||r.Title||r.Topic||r['Activity Title']||'(untitled)',status:r.Status||'',due:r['Due Date']||r['Follow-up Date']||r['Next Review Date']||r['Activity Date']||'',open:!/complete|closed|cancel|dismiss|done/i.test(r.Status||'')})); });
+    CLV.items=items; CLV.itemsFor=client;
+  }catch(e){ CLV.items=[]; CLV.itemsFor=client; }
+  paint();
 }
 
 /* ---------- Open the matching Google Sheet tab ---------- */
