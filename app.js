@@ -327,9 +327,10 @@ async function showAnalytics(section){
   const labels={revenue:'Revenue & Margin',resources:'Resource Management',skills:'Skills',spocs:'SPOCs'};
   $('#pageTitle').textContent=labels[section]||'Revenue';
   $('#view').innerHTML='<div id="rvBox" class="rv"></div>';
-  if(section==='revenue') S.rv.metric='revenue';
-  else if(section==='resources') S.rv.metric='resources';
+  S.rv.page = section==='revenue' ? 'revenue' : 'resources';
+  if(section==='revenue'){ if(!['revenue','margin'].includes(S.rv.metric)) S.rv.metric='revenue'; }
   else if(section==='spocs') S.rv.metric='spocs';
+  else if(section==='skills') S.rv.metric='skills';
   else S.rv.metric='resources';
   await loadRevenueView();
   if(section==='skills'){
@@ -1545,14 +1546,14 @@ if(!window.__rvDoc){
   });
 }
 
-function rvBars(list, metric){
+function rvBars(list, metric, plain){
   if(!list || !list.length) return emptyState('No data for this selection','chart');
   const top=[...list].sort((a,b)=>b[metric]-a[metric]).slice(0,8);
   const max=Math.max(...top.map(x=>Math.abs(x[metric])),1);
   return `<div class="hbars">${top.map((x,i)=>`
     <div class="hbar"><span class="nm" title="${esc(x.name)}">${esc(x.name)}${x.headcount?` <span class="chip t-gray">${x.headcount}</span>`:''}</span>
       <div class="track"><div class="fill" style="background:${x[metric]<0?C.pink:PALETTE[i%PALETTE.length]}" data-w="${(Math.abs(x[metric])/max*100).toFixed(1)}%"></div></div>
-      <span class="val">${compact(x[metric])}</span></div>`).join('')}</div>`;
+      <span class="val">${plain?x[metric]:compact(x[metric])}</span></div>`).join('')}</div>`;
 }
 
 function rvEmpty(d, picked){
@@ -1564,16 +1565,16 @@ function rvEmpty(d, picked){
 
 const RV_GRAD=['linear-gradient(145deg,#6FA3FF,#3B63F0)','linear-gradient(145deg,#52E38C,#16B35F)','linear-gradient(145deg,#A892FF,#6A4DF0)','linear-gradient(145deg,#FFB067,#FF6A2B)','linear-gradient(145deg,#FF7BC8,#E0309F)'];
 
-function rvPeople(list){
+function rvPeople(list, noMoney){
   if(!list || !list.length) return emptyState('No resources for this selection','user');
   return `<div class="rv-search"><input class="input" id="rvq" type="search" placeholder="Search by name, BU, location or skill…"></div>
     <div class="list">${list.map(x=>`
       <div class="li rv-li" data-open="employees:${x.row}" data-q="${esc([x.name,x.client,x.bu,x.loc,x.skill].join(' ').toLowerCase())}">
         <span class="ini" style="background:${hashColor(x.name)}">${esc(initials(x.name))}</span>
         <div class="grow"><div class="t">${esc(x.name)}</div><div class="s">${[['client',x.client],['bu',x.bu],['loc',x.loc],['skill',x.skill]].filter(p=>p[1]).map(p=>ent(p[0],p[1])).join(' · ')}</div></div>
-        <div class="rv-vals"><b>${compact(x.revenue)}</b><span>margin ${compact(x.margin)}</span></div></div>`).join('')}</div>`;
+        ${noMoney?`<span class="chip ${String(x.status).toLowerCase()==='np'?'t-yellow':'t-mint'}">${esc(x.status||'—')}</span>`:`<div class="rv-vals"><b>${compact(x.revenue)}</b><span>margin ${compact(x.margin)}</span></div>`}</div>`).join('')}</div>`;
 }
-function rvSpocs(list){
+function rvSpocs(list, noMoney){
   if(!list || !list.length) return emptyState('No client managers found for this selection','chat');
   return `<div class="list">${list.map(x=>`
     <div class="li rv-li" data-spoc="${esc(x.name)}" role="button" tabindex="0">
@@ -1581,12 +1582,14 @@ function rvSpocs(list){
       <div class="grow"><div class="t">${esc(x.name)} <span class="chip t-gray">${esc(x.client)}</span></div>
         <div class="s">${esc(x.bus.join(', ')||'No BU')} · ${x.count} resource${x.count===1?'':'s'}</div>
         <div class="s">${esc(x.names.slice(0,5).join(', '))}${x.names.length>5?' +'+(x.names.length-5)+' more':''}</div></div>
-      <div class="rv-vals"><b>${compact(x.revenue)}</b><span>team revenue</span></div></div>`).join('')}</div>`;
+      ${noMoney?`<div class="rv-vals"><b>${x.count}</b><span>${x.count===1?'person':'people'}</span></div>`:`<div class="rv-vals"><b>${compact(x.revenue)}</b><span>team revenue</span></div>`}</div>`).join('')}</div>`;
 }
 
 function renderRevenueView(){
   const box=$('#rvBox'), f=S.rv, d=f.data; if(!box||!d) return;
-  if(!['revenue','margin','resources','spocs'].includes(f.metric)) f.metric='revenue';
+  const RM = f.page==='resources';
+  if(RM){ if(!['resources','bus','skills','spocs'].includes(f.metric)) f.metric='resources'; }
+  else if(!['revenue','margin'].includes(f.metric)) f.metric='revenue';
   const m=f.metric, mv=m==='margin'?'margin':'revenue', k=d.kpi, sel=d.sel, fcs=d.facets;
   const pick=key=>sel[key]||[];
   const when=`${pick('month').length?pick('month').join(', '):'Full year'} ${pick('year').length?pick('year').join(', '):'(all years)'}`;
@@ -1620,8 +1623,16 @@ function renderRevenueView(){
   const empty=(k.revenue===0 && !d.trend.length);
 
   let panel='';
-  if(m==='resources') panel=card(12,'user','Resources',`${esc(period)} · ${(d.resources||[]).length} people`,rvPeople(d.resources));
-  else if(m==='spocs') panel=card(12,'chat','SPOCs (client managers)',`${esc(period)} · ${(d.spocs||[]).length} contacts`,rvSpocs(d.spocs));
+  const ppl=d.resources||[];
+  const countBy=key=>{ const o={}; ppl.forEach(p=>{ const v=p[key]||'Not set'; o[v]=(o[v]||0)+1; }); return Object.keys(o).map(n=>({name:n,n:o[n]})); };
+  const stOf=p=>String(p.status||'').toLowerCase();
+  const nAct=ppl.filter(p=>stOf(p)==='active').length, nNp=ppl.filter(p=>stOf(p)==='np').length;
+  const uniq=key=>new Set(ppl.map(p=>p[key]).filter(Boolean)).size;
+  const pl=(n,one,many)=>n+' '+(n===1?one:many);
+  if(m==='resources') panel=card(12,'user','People',`${esc(period)} · ${ppl.length} people`,rvPeople(ppl,true));
+  else if(m==='bus') panel=`<div class="grid rv-grid">${card(6,'dashboard','Headcount by business unit',esc(period),rvBars(countBy('bu'),'n',true))}${card(6,'cloud','Headcount by location',esc(period),rvBars(countBy('loc'),'n',true))}</div>`;
+  else if(m==='skills') panel=`<div class="grid rv-grid">${card(6,'sliders','Headcount by skill',esc(period),rvBars(countBy('skill'),'n',true))}${card(6,'folder','Headcount by client',esc(period),rvBars(countBy('client'),'n',true))}</div>`;
+  else if(m==='spocs') panel=card(12,'chat','SPOCs (client managers)',`${esc(period)} · ${(d.spocs||[]).length} contacts`,rvSpocs(d.spocs,RM));
   else panel=`
     ${empty?rvEmpty(d,pick('client')):''}
     <div class="kpis">
@@ -1639,19 +1650,30 @@ function renderRevenueView(){
       ${card(6,'user',`Top consultants by ${mv}`,'Top 8',rvBars(d.people,mv))}
     </div>`;
 
-  box.innerHTML = `
+  const tileP=(t,i)=>{ const on=pick('client').includes(t.name);
+    return `<button type="button" class="clay rv-tile${on?' sel':''}${t.headcount===0?' zero':''}" data-tile="${esc(t.name)}">
+      <span class="clay-ico md ic-folder" style="--tile:${RV_GRAD[i%RV_GRAD.length]}">${icon('folder')}</span>
+      <b>${esc(t.name)}</b><span class="n">${t.headcount}</span><span class="sm">${t.headcount===1?'person':'people'}</span></button>`; };
+  const sumHtml = RM ? `
     <div class="clay rv-sum fade-in">
-      <div class="rv-cap">All clients · ${esc(when)}</div>
-      <div class="r2"><div><div class="sm">Revenue</div><div class="num big">${inr(tot.r)}</div></div>
-        <div class="right"><div class="sm">Margin</div><div class="num mid pos">${inr(tot.g)}</div></div></div>
-      <div class="sm">${tot.h} consultants · ${tot.r?Math.round(tot.g/tot.r*1000)/10:0}% margin</div>
+      <div class="rv-cap">Workforce · ${esc(when)}</div>
+      <div class="r2"><div><div class="sm">People</div><div class="num big">${ppl.length}</div></div>
+        <div class="right"><div class="sm">Active · Notice period</div><div class="num mid">${nAct} · ${nNp}</div></div></div>
+      <div class="sm">${pl(uniq('client'),'client','clients')} · ${pl(uniq('bu'),'business unit','business units')} · ${pl(uniq('skill'),'skill','skills')} · ${pl(uniq('loc'),'location','locations')}</div>
     </div>
     <div class="rv-tiles">
       <button type="button" class="clay rv-tile${pick('client').length?'':' sel'}" data-tile="">
-        <span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${compact(mv==='margin'?tot.g:tot.r)}</span><span class="sm">${tot.h} resources</span></button>
-      ${tiles.map(tile).join('')}
-    </div>
-
+        <span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${tot.h}</span><span class="sm">${tot.h===1?"person":"people"}</span></button>
+      ${tiles.map(tileP).join('')}
+    </div>` : '';
+  const mbsHtml = RM ? `
+      ${mb('resources','People','user',RV_GRAD[0],pl(ppl.length,'person','people'))}
+      ${mb('bus','Business units','dashboard',RV_GRAD[2],pl(uniq('bu'),'BU','BUs')+' · '+pl(uniq('loc'),'location','locations'))}
+      ${mb('skills','Skills','sliders',RV_GRAD[1],pl(uniq('skill'),'skill','skills'))}
+      ${mb('spocs','Client managers','chat',RV_GRAD[4],pl((d.spocs||[]).length,'contact','contacts'))}` : `
+      ${mb('revenue','Revenue','chart',RV_GRAD[2],compact(k.revenue))}
+      ${mb('margin','Margin','check',RV_GRAD[1],k.pct+'% of revenue')}`;
+  const restHtml = `
     <div class="clay rv-filters fade-in">
       <div class="rv-fh" data-toggle>
         ${ico('sliders','md')}
@@ -1665,14 +1687,24 @@ function renderRevenueView(){
       ${active.length?`<div class="rv-chips">${active.map(fc=>`<button class="chip t-lavender" data-clear="${esc(fc.key)}">${esc(fc.label)}: ${esc(pick(fc.key).join(', '))} ✕</button>`).join('')}</div>`:''}
     </div>
 
-    <div class="rv-top"><div><div class="rv-h">${esc(period)}</div>${d.note?`<div class="rv-note">${esc(d.note)}</div>`:''}</div><div class="rv-actions">${m==='resources'&&canEdit()?'<button type="button" class="btn btn-mint" data-add-resource>＋ Add new resource</button>':''}${sheetBtn('All Emp Data')}</div></div>
-    <div class="rv-mbs">
-      ${mb('revenue','Revenue','chart',RV_GRAD[2],compact(k.revenue))}
-      ${mb('margin','Margin','check',RV_GRAD[1],k.pct+'% of revenue')}
-      ${mb('resources','Resources','user',RV_GRAD[0],(d.resources||[]).length+' people')}
-      ${mb('spocs','SPOCs','chat',RV_GRAD[4],(d.spocs||[]).length+' contacts')}
+    <div class="rv-top"><div><div class="rv-h">${esc(period)}</div>${d.note&&!RM?`<div class="rv-note">${esc(d.note)}</div>`:''}</div><div class="rv-actions">${RM&&canEdit()?'<button type="button" class="btn btn-mint" data-add-resource>＋ Add new resource</button>':''}${sheetBtn('All Emp Data')}</div></div>
+    <div class="rv-mbs${RM?"":" two"}">${mbsHtml}
     </div>
     ${panel}`;
+  box.innerHTML = RM ? sumHtml + restHtml : `
+    <div class="clay rv-sum fade-in">
+      <div class="rv-cap">All clients · ${esc(when)}</div>
+      <div class="r2"><div><div class="sm">Revenue</div><div class="num big">${inr(tot.r)}</div></div>
+        <div class="right"><div class="sm">Margin</div><div class="num mid pos">${inr(tot.g)}</div></div></div>
+      <div class="sm">${tot.h} consultants · ${tot.r?Math.round(tot.g/tot.r*1000)/10:0}% margin</div>
+    </div>
+    <div class="rv-tiles">
+      <button type="button" class="clay rv-tile${pick('client').length?'':' sel'}" data-tile="">
+        <span class="clay-ico md ic-dashboard">${icon('dashboard')}</span><b>All clients</b><span class="n">${compact(mv==='margin'?tot.g:tot.r)}</span><span class="sm">${tot.h} resources</span></button>
+      ${tiles.map(tile).join('')}
+    </div>
+
+${restHtml}`;
 
   box.onclick = e=>{
     const t=e.target;
